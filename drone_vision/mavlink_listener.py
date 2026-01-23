@@ -16,7 +16,7 @@ class MavlinkDebugNode(Node):
         # ---------------------------------------------------------
         # CONFIGURATION
         # ---------------------------------------------------------
-        self.connection_string = 'udpin:0.0.0.0:14551'
+        self.connection_string = 'udpin:0.0.0.0:14550'  # PX4 SITL default port
         
         # Camera Index: 0 is usually the default USB/CSI camera.
         # If you are using a GStreamer pipeline, put the string here.
