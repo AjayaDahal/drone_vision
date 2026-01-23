@@ -21,7 +21,7 @@ class GazeboStreamNode(Node):
         super().__init__('gazebo_stream_node')
         
         # --- CONFIGURATION ---
-        self.pc_ip = "192.168.1.184"
+        self.pc_ip = "127.0.0.1"
         self.udp_port = 5600
         self.stream_width = 1920
         self.stream_height = 1080
@@ -31,9 +31,9 @@ class GazeboStreamNode(Node):
         self.preview_pub = self.create_publisher(Image, '/camera/preview', 10)
         self.depth_pub = self.create_publisher(Image, '/camera/depth/image_rect_raw', 10)
         
-        # Subscribers from Gazebo
+        # Subscribers from Gazebo (note: Gazebo publishes with underscores in topic names)
         self.rgb_sub = self.create_subscription(
-            Image, '/oak_d/rgb/image_raw', self.on_rgb_frame, 10
+            Image, '/oak_d_rgb/image_raw', self.on_rgb_frame, 10
         )
         self.depth_sub = self.create_subscription(
             Image, '/oak_d/depth/image_raw', self.on_depth_frame, 10
