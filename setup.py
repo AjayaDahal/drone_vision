@@ -28,6 +28,7 @@ setup(
 		'stream_node = drone_vision.stream_node:main',
 		'tracker_node = drone_vision.tracker_node:main',
 		'mavlink_listener = drone_vision.mavlink_listener:main',
+		'offboard_control_node = drone_vision.offboard_control_node:main',
 ],
     },
 )
