@@ -105,16 +105,30 @@ source install/setup.bash
 
 ### 3. Launch PX4 SITL with iris_oak_d
 
+**Option 1: Use the launch script (recommended)**
+```bash
+cd ~/ws/drone_vision
+./launch_px4_simulation.sh
+```
+
+**Option 2: Manual launch**
 ```bash
 cd ~/ws/px4-ws/PX4-Autopilot
-make px4_sitl gazebo-classic_iris_oak_d
+PX4_GZ_WORLD=iris_oak_d_test make px4_sitl gazebo-classic_iris_oak_d
 ```
 
 This will:
 - Start PX4 SITL on MAVLink port 14550
 - Launch Gazebo with iris_oak_d drone
+- Load iris_oak_d_test.world with person model
 - Spawn a keyboard-controllable person model
 - Publish camera topics
+
+**What you should see in Gazebo:**
+- Complete iris quadcopter (not just a camera!)
+- Orange/tan colored person cylinder at position (3, 0, 0)
+- Person should be visible in front of the drone
+- Multiple actor models walking around (optional)
 
 ### 4. Launch Vision System
 
