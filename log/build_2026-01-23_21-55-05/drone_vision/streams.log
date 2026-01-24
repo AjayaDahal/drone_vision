@@ -1,0 +1,34 @@
+[0.635s] Invoking command in '/home/px4-wizard/ws/drone_vision': PYTHONPATH=/home/px4-wizard/ws/drone_vision/build/drone_vision/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/px4-wizard/ws/drone_vision/install/drone_vision/lib/python3.10/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py egg_info --egg-base build/drone_vision build --build-base /home/px4-wizard/ws/drone_vision/build/drone_vision/build install --record /home/px4-wizard/ws/drone_vision/build/drone_vision/install.log --single-version-externally-managed install_data
+[0.859s] running egg_info
+[0.859s] writing build/drone_vision/drone_vision.egg-info/PKG-INFO
+[0.859s] writing dependency_links to build/drone_vision/drone_vision.egg-info/dependency_links.txt
+[0.859s] writing entry points to build/drone_vision/drone_vision.egg-info/entry_points.txt
+[0.859s] writing requirements to build/drone_vision/drone_vision.egg-info/requires.txt
+[0.859s] writing top-level names to build/drone_vision/drone_vision.egg-info/top_level.txt
+[0.862s] reading manifest file 'build/drone_vision/drone_vision.egg-info/SOURCES.txt'
+[0.863s] writing manifest file 'build/drone_vision/drone_vision.egg-info/SOURCES.txt'
+[0.864s] running build
+[0.864s] running build_py
+[0.864s] copying drone_vision/tracker_node.py -> /home/px4-wizard/ws/drone_vision/build/drone_vision/build/lib/drone_vision
+[0.864s] copying drone_vision/offboard_control_node.py -> /home/px4-wizard/ws/drone_vision/build/drone_vision/build/lib/drone_vision
+[0.864s] running install
+[0.865s] running install_lib
+[0.868s] copying /home/px4-wizard/ws/drone_vision/build/drone_vision/build/lib/drone_vision/tracker_node.py -> /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/python3.10/site-packages/drone_vision
+[0.868s] copying /home/px4-wizard/ws/drone_vision/build/drone_vision/build/lib/drone_vision/offboard_control_node.py -> /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/python3.10/site-packages/drone_vision
+[0.869s] byte-compiling /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/python3.10/site-packages/drone_vision/tracker_node.py to tracker_node.cpython-310.pyc
+[0.873s] byte-compiling /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/python3.10/site-packages/drone_vision/offboard_control_node.py to offboard_control_node.cpython-310.pyc
+[0.874s] running install_data
+[0.874s] running install_egg_info
+[0.877s] removing '/home/px4-wizard/ws/drone_vision/install/drone_vision/lib/python3.10/site-packages/drone_vision-0.0.0-py3.10.egg-info' (and everything under it)
+[0.877s] Copying build/drone_vision/drone_vision.egg-info to /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/python3.10/site-packages/drone_vision-0.0.0-py3.10.egg-info
+[0.879s] running install_scripts
+[0.903s] Installing camera_node script to /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/drone_vision
+[0.904s] Installing gazebo_stream_node script to /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/drone_vision
+[0.905s] Installing keyboard_teleop_node script to /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/drone_vision
+[0.905s] Installing mavlink_listener script to /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/drone_vision
+[0.905s] Installing offboard_control_node script to /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/drone_vision
+[0.905s] Installing person_velocity_controller script to /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/drone_vision
+[0.905s] Installing stream_node script to /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/drone_vision
+[0.905s] Installing tracker_node script to /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/drone_vision
+[0.906s] writing list of installed files to '/home/px4-wizard/ws/drone_vision/build/drone_vision/install.log'
+[0.978s] Invoked command in '/home/px4-wizard/ws/drone_vision' returned '0': PYTHONPATH=/home/px4-wizard/ws/drone_vision/build/drone_vision/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/px4-wizard/ws/drone_vision/install/drone_vision/lib/python3.10/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py egg_info --egg-base build/drone_vision build --build-base /home/px4-wizard/ws/drone_vision/build/drone_vision/build install --record /home/px4-wizard/ws/drone_vision/build/drone_vision/install.log --single-version-externally-managed install_data

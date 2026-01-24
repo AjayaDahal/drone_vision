@@ -34,6 +34,7 @@ setup(
 		'mavlink_listener = drone_vision.mavlink_listener:main',
 		'offboard_control_node = drone_vision.offboard_control_node:main',
 		'keyboard_teleop_node = drone_vision.keyboard_teleop_node:main',
+		'person_velocity_controller = drone_vision.person_velocity_controller:main',
 ],
     },
 )

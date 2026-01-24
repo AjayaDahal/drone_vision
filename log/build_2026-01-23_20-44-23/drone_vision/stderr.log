@@ -1,0 +1,5 @@
+  File "/home/px4-wizard/ws/drone_vision/install/drone_vision/lib/python3.10/site-packages/drone_vision/tracker_node.py", line 269
+    def reRe-enable auto-detection if not in manual mode
+            ^
+SyntaxError: invalid syntax
+

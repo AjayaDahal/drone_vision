@@ -1,0 +1,1 @@
+/home/px4-wizard/ws/drone_vision/launch/gazebo_simulation.launch.py

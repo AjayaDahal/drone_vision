@@ -16,5 +16,6 @@ echo "  - OAK-D camera (small black box on front)"
 echo "  - Orange/tan cylinder person at (3, 0, 0)"
 echo ""
 
-# Launch with custom world
-PX4_GZ_WORLD=empty_with_person make px4_sitl gazebo-classic_iris_oak_d
+# Launch with custom world via environment variable
+export PX4_SITL_WORLD=empty_with_person
+make px4_sitl gazebo-classic_iris_oak_d

@@ -1,0 +1,31 @@
+[0.471s] Invoking command in '/home/px4-wizard/ws/drone_vision': PYTHONPATH=/home/px4-wizard/ws/drone_vision/build/drone_vision/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/px4-wizard/ws/drone_vision/install/drone_vision/lib/python3.10/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py egg_info --egg-base build/drone_vision build --build-base /home/px4-wizard/ws/drone_vision/build/drone_vision/build install --record /home/px4-wizard/ws/drone_vision/build/drone_vision/install.log --single-version-externally-managed install_data
+[0.627s] running egg_info
+[0.627s] writing build/drone_vision/drone_vision.egg-info/PKG-INFO
+[0.627s] writing dependency_links to build/drone_vision/drone_vision.egg-info/dependency_links.txt
+[0.628s] writing entry points to build/drone_vision/drone_vision.egg-info/entry_points.txt
+[0.628s] writing requirements to build/drone_vision/drone_vision.egg-info/requires.txt
+[0.628s] writing top-level names to build/drone_vision/drone_vision.egg-info/top_level.txt
+[0.629s] reading manifest file 'build/drone_vision/drone_vision.egg-info/SOURCES.txt'
+[0.630s] writing manifest file 'build/drone_vision/drone_vision.egg-info/SOURCES.txt'
+[0.630s] running build
+[0.630s] running build_py
+[0.631s] copying drone_vision/person_velocity_controller.py -> /home/px4-wizard/ws/drone_vision/build/drone_vision/build/lib/drone_vision
+[0.631s] running install
+[0.631s] running install_lib
+[0.632s] copying /home/px4-wizard/ws/drone_vision/build/drone_vision/build/lib/drone_vision/person_velocity_controller.py -> /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/python3.10/site-packages/drone_vision
+[0.633s] byte-compiling /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/python3.10/site-packages/drone_vision/person_velocity_controller.py to person_velocity_controller.cpython-310.pyc
+[0.633s] running install_data
+[0.634s] running install_egg_info
+[0.635s] removing '/home/px4-wizard/ws/drone_vision/install/drone_vision/lib/python3.10/site-packages/drone_vision-0.0.0-py3.10.egg-info' (and everything under it)
+[0.635s] Copying build/drone_vision/drone_vision.egg-info to /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/python3.10/site-packages/drone_vision-0.0.0-py3.10.egg-info
+[0.636s] running install_scripts
+[0.652s] Installing camera_node script to /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/drone_vision
+[0.652s] Installing gazebo_stream_node script to /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/drone_vision
+[0.652s] Installing keyboard_teleop_node script to /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/drone_vision
+[0.652s] Installing mavlink_listener script to /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/drone_vision
+[0.652s] Installing offboard_control_node script to /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/drone_vision
+[0.652s] Installing person_velocity_controller script to /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/drone_vision
+[0.652s] Installing stream_node script to /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/drone_vision
+[0.653s] Installing tracker_node script to /home/px4-wizard/ws/drone_vision/install/drone_vision/lib/drone_vision
+[0.653s] writing list of installed files to '/home/px4-wizard/ws/drone_vision/build/drone_vision/install.log'
+[0.673s] Invoked command in '/home/px4-wizard/ws/drone_vision' returned '0': PYTHONPATH=/home/px4-wizard/ws/drone_vision/build/drone_vision/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/px4-wizard/ws/drone_vision/install/drone_vision/lib/python3.10/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py egg_info --egg-base build/drone_vision build --build-base /home/px4-wizard/ws/drone_vision/build/drone_vision/build install --record /home/px4-wizard/ws/drone_vision/build/drone_vision/install.log --single-version-externally-managed install_data

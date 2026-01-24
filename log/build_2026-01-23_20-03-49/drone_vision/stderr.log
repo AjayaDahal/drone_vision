@@ -1,0 +1,5 @@
+  File "/home/px4-wizard/ws/drone_vision/install/drone_vision/lib/python3.10/site-packages/drone_vision/tracker_node.py", line 255
+    self.get_logger().warn("🔄 Tracker reset - ready for new target"
+                          ^
+SyntaxError: '(' was never closed
+

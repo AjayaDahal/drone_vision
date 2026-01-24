@@ -13,15 +13,8 @@ class MavlinkDebugNode(Node):
     def __init__(self):
         super().__init__('mavlink_debug_node')
         
-        # ---------------------------------------------------------
-        # CONFIGURATION
-        # ---------------------------------------------------------
-        self.connection_string = 'udpin:0.0.0.0:14550'  # PX4 SITL default port
-        
-        # Camera Index: 0 is usually the default USB/CSI camera.
-        # If you are using a GStreamer pipeline, put the string here.
-        self.video_source = 0 
-        # ---------------------------------------------------------
+        # MAVLink connection for QGC ROI messages
+        self.connection_string = 'udpin:0.0.0.0:14560'
 
         self.publisher_ = self.create_publisher(Point, '/vision/tracking_target', 10)
         self.bbox_publisher_ = self.create_publisher(Float32MultiArray, '/vision/tracking_bbox', 10)
@@ -34,13 +27,6 @@ class MavlinkDebugNode(Node):
         except Exception as e:
             self.get_logger().error(f"MAVLink Connection Failed: {e}")
             return
-
-        # Initialize Camera for Debugging
-        self.cap = cv2.VideoCapture(self.video_source)
-        if not self.cap.isOpened():
-            self.get_logger().warn(f"⚠️ CAMERA ERROR: Could not open video source {self.video_source}. Debug images will be blank.")
-        else:
-            self.get_logger().info(f"✅ Camera initialized for debug snapshots.")
 
         # Start Listener Thread
         self.receiver_thread = threading.Thread(target=self.mavlink_receiver_loop, daemon=True)
@@ -70,38 +56,9 @@ class MavlinkDebugNode(Node):
                     norm_w = msg.data[2]
                     norm_h = msg.data[3]
 
-                    self.get_logger().info(f"RECV: Norm[x={norm_x:.2f}, y={norm_y:.2f}, w={norm_w:.2f}, h={norm_h:.2f}]")
+                    self.get_logger().info(f"RECV ROI: [{norm_x:.2f}, {norm_y:.2f}, {norm_w:.2f}, {norm_h:.2f}]")
 
-                    # 2. CAPTURE & DRAW (The Debug Step)
-                    if self.cap.isOpened():
-                        ret, frame = self.cap.read()
-                        if ret:
-                            img_h, img_w, _ = frame.shape
-                            
-                            # --- MATH: Normalize -> Pixels ---
-                            # Assuming x/y is TOP-LEFT corner
-                            px = int(norm_x * img_w)
-                            py = int(norm_y * img_h)
-                            pw = int(norm_w * img_w)
-                            ph = int(norm_h * img_h)
-
-                            # Draw Red Box (BGR: 0, 0, 255)
-                            # cv2.rectangle(img, start_point, end_point, color, thickness)
-                            cv2.rectangle(frame, (px, py), (px + pw, py + ph), (0, 0, 255), 3)
-                            
-                            # Add Text
-                            label = f"ROI: {px},{py} {pw}x{ph}"
-                            cv2.putText(frame, label, (px, py - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 255, 0), 2)
-
-                            # Save to disk
-                            timestamp = int(time.time())
-                            filename = f"debug_roi_{timestamp}.jpg"
-                            cv2.imwrite(filename, frame)
-                            self.get_logger().info(f"📸 SNAPSHOT SAVED: {filename}")
-                        else:
-                            self.get_logger().warn("Failed to capture frame from camera.")
-
-                    # 3. Publish to ROS - Point for backward compat + BBox for tracker
+                    # Publish to ROS - Point for backward compat + BBox for tracker
                     point_msg = Point()
                     point_msg.x = float(norm_x)
                     point_msg.y = float(norm_y)
@@ -117,10 +74,6 @@ class MavlinkDebugNode(Node):
             except Exception as e:
                 self.get_logger().error(f"Loop Error: {e}")
                 continue
-
-    def __del__(self):
-        if hasattr(self, 'cap') and self.cap.isOpened():
-            self.cap.release()
 
 def main(args=None):
     rclpy.init(args=args)
