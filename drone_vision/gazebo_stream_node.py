@@ -23,8 +23,12 @@ class GazeboStreamNode(Node):
         # --- CONFIGURATION ---
         self.pc_ip = "127.0.0.1"
         self.udp_port = 5600
-        self.stream_width = 1920
-        self.stream_height = 1080
+        # Reduced resolution for smoother streaming
+        self.stream_width = 1280
+        self.stream_height = 720
+        # Preview for tracker (larger for better detection)
+        self.preview_width = 640
+        self.preview_height = 480
         # ---------------------
 
         # Publishers for downstream nodes (tracker)
@@ -42,47 +46,60 @@ class GazeboStreamNode(Node):
         self.bridge = CvBridge()
         self.get_logger().info("Gazebo Stream Node Started!")
 
-        # GStreamer for UDP streaming to QGC
+        # GStreamer for UDP streaming to QGC - Optimized for low latency
         Gst.init(None)
         cmd = (
             f"appsrc name=source is-live=true do-timestamp=true format=GST_FORMAT_TIME "
-            f"caps=video/x-raw,format=BGR,width={self.stream_width},height={self.stream_height},framerate=30/1 ! "
+            f"caps=video/x-raw,format=BGR,width={self.stream_width},height={self.stream_height},framerate=20/1 ! "
             f"videoconvert ! "
-            f"x264enc tune=zerolatency bitrate=2000 speed-preset=superfast ! "
+            f"x264enc tune=zerolatency bitrate=800 speed-preset=ultrafast key-int-max=20 ! "
             f"video/x-h264,stream-format=byte-stream,alignment=au ! "
             f"h264parse ! "
-            f"rtph264pay config-interval=1 pt=96 ! "
+            f"rtph264pay config-interval=1 pt=96 mtu=1400 ! "
             f"udpsink host={self.pc_ip} port={self.udp_port} sync=false async=false"
         )
         self.pipeline_gst = Gst.parse_launch(cmd)
         self.appsrc = self.pipeline_gst.get_by_name('source')
         self.pipeline_gst.set_state(Gst.State.PLAYING)
         
-        self.get_logger().info(f"✅ Streaming to {self.pc_ip}:{self.udp_port} at {self.stream_width}x{self.stream_height}")
+        # Frame throttling
+        self.frame_count = 0
+        self.stream_every_n_frames = 1  # Stream every frame (but at 20fps)
+        
+        self.get_logger().info(f"✅ Streaming to {self.pc_ip}:{self.udp_port} at {self.stream_width}x{self.stream_height} @ 20fps")
 
     def on_rgb_frame(self, msg):
         """Receive RGB frame from Gazebo camera"""
         try:
-            # Convert to OpenCV format
+            self.frame_count += 1
+            
+            # Convert to OpenCV format (Gazebo gives 1280x800)
             frame = self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
             
-            # Gazebo gives us 1280x800, we need to resize to 1920x1080 for QGC
-            # Scale up to match hardware stream resolution
+            # Resize to streaming resolution (minimal resizing for speed)
             frame_resized = cv2.resize(frame, (self.stream_width, self.stream_height), 
-                                      interpolation=cv2.INTER_LINEAR)
+                                      interpolation=cv2.INTER_NEAREST)  # Faster interpolation
             
-            # Send to GStreamer for H264 encoding and UDP streaming
-            data = frame_resized.tobytes()
-            buf = Gst.Buffer.new_allocate(None, len(data), None)
-            buf.fill(0, data)
-            buf.pts = msg.header.stamp.sec * 1000000000 + msg.header.stamp.nanosec
-            buf.dts = buf.pts
-            buf.duration = 33333333  # ~30 FPS
-            self.appsrc.emit('push-buffer', buf)
+            # Stream to QGC (throttled)
+            if self.frame_count % self.stream_every_n_frames == 0:
+                data = frame_resized.tobytes()
+                buf = Gst.Buffer.new_allocate(None, len(data), None)
+                buf.fill(0, data)
+                buf.duration = 50000000  # 20 FPS = 50ms per frame
+                
+                # Use simple incrementing pts instead of ROS timestamp
+                buf.pts = self.frame_count * 50000000
+                buf.dts = buf.pts
+                
+                self.appsrc.emit('push-buffer', buf)
             
-            # Also publish a preview version (300x300) for tracker
-            preview = cv2.resize(frame, (300, 300), interpolation=cv2.INTER_LINEAR)
-            preview_msg = self.bridge.cv2_to_imgmsg(preview, encoding='bgr8')
+            # Publish preview for tracker (larger now for better detection)
+            preview = cv2.resize(frame, (self.preview_width, self.preview_height), 
+                                interpolation=cv2.INTER_LINEAR)
+            
+            # Convert BGR to RGB for tracker
+            preview_rgb = cv2.cvtColor(preview, cv2.COLOR_BGR2RGB)
+            preview_msg = self.bridge.cv2_to_imgmsg(preview_rgb, encoding='rgb8')
             preview_msg.header = msg.header
             self.preview_pub.publish(preview_msg)
             
