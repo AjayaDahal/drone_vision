@@ -1,4 +1,6 @@
 from setuptools import find_packages, setup
+import os
+from glob import glob
 
 package_name = 'drone_vision'
 
@@ -10,6 +12,7 @@ setup(
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
+        (os.path.join('share', package_name, 'launch'), glob('launch/*.launch.py')),
     ],
     install_requires=['setuptools', 'depthai'],
     zip_safe=True,
@@ -24,10 +27,8 @@ setup(
     },
     entry_points={
         'console_scripts': [
-		'camera_node = drone_vision.camera_node:main',
-		'stream_node = drone_vision.stream_node:main',
-		'tracker_node = drone_vision.tracker_node:main',
-		'mavlink_listener = drone_vision.mavlink_listener:main',
-],
+            'camera_node = drone_vision.camera_node:main',
+            'mavlink_listener = drone_vision.mavlink_listener:main',
+        ],
     },
 )

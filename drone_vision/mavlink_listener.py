@@ -16,7 +16,7 @@ class MavlinkDebugNode(Node):
         # ---------------------------------------------------------
         # CONFIGURATION
         # ---------------------------------------------------------
-        self.connection_string = 'udpin:0.0.0.0:14551'
+        self.connection_string = 'udpin:0.0.0.0:14560'
         
         # Camera Index: 0 is usually the default USB/CSI camera.
         # If you are using a GStreamer pipeline, put the string here.
@@ -48,12 +48,14 @@ class MavlinkDebugNode(Node):
 
     def mavlink_receiver_loop(self):
         self.get_logger().info("Waiting for ROI packets...")
+        self.get_logger().info("Listening on udpin:0.0.0.0:14560 for DEBUG_FLOAT_ARRAY messages...")
         
         while rclpy.ok():
             try:
                 # Wait for DEBUG_FLOAT_ARRAY
                 msg = self.mav_connection.recv_match(type='DEBUG_FLOAT_ARRAY', blocking=True, timeout=1.0)
-                if msg is None: continue
+                if msg is None: 
+                    continue
 
                 # Check for "TARGET" message name
                 # Handle bytes vs string decoding safely
@@ -61,6 +63,8 @@ class MavlinkDebugNode(Node):
                 if isinstance(msg_name, bytes):
                     msg_name = msg_name.decode('utf-8', errors='ignore')
                 msg_name = msg_name.strip('\x00')
+                
+                self.get_logger().info(f"📦 Received DEBUG_FLOAT_ARRAY - Name: '{msg_name}' | Data: {msg.data[:4]}")
 
                 if msg_name == "TARGET":
                     # 1. Extract Normalized Data

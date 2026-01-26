@@ -1,271 +1,306 @@
 #!/usr/bin/env python3
 import rclpy
 from rclpy.node import Node
-from sensor_msgs.msg import Image
 from geometry_msgs.msg import Point
 from std_msgs.msg import Float32MultiArray
-from cv_bridge import CvBridge
-import cv2
 import depthai as dai
-import numpy as np
-import gi
-import math
+import cv2
 import time
+import gi
 
 gi.require_version('Gst', '1.0')
 from gi.repository import Gst
 
-class SmartTrackingNode(Node):
+class CameraNode(Node):
     def __init__(self):
-        super().__init__('smart_tracker')
+        super().__init__('camera_node')
         
-        # --- CONFIGURATION ---
+        # Configuration
         self.pc_ip = "192.168.1.184"
         self.udp_port = 5600
-        self.blob_path = "/home/px4-wizard/drone_ws/models/mobilenet-ssd_openvino_2021.4_6shave.blob"
-        # ---------------------
-
-        self.target_sub = self.create_subscription(Point, '/vision/tracking_target', self.on_target_click, 10)
-        self.bbox_sub = self.create_subscription(Float32MultiArray, '/vision/tracking_bbox', self.on_bbox_received, 10)
-        self.tracking_id = None # Who are we following?
-        self.current_frame = None  # Store latest frame for debug
-        self.tracking_bbox = None  # Store incoming bounding box for forced init
-        self.tracker_initialized = False
-        self.cv_tracker = None  # OpenCV tracker instance
-
+        self.confidence_threshold = 0.5
+        self.target_class = 0  # Person class in COCO
+        self.fullFrameTracking = False
+        
+        # Tracking state
+        self.user_roi = None
+        self.tracking_active = False
+        self.last_bbox = None  # Store last known bbox to prevent flashing
+        self.last_track_id = None
+        self.last_depth = None
+        self.tracking_status = "IDLE"
+        self.no_detection_start_time = None
+        self.show_message = False
+        self.message_text = ""
+        
+        # Subscribers
+        self.bbox_sub = self.create_subscription(
+            Float32MultiArray, '/vision/tracking_bbox', self.on_bbox_received, 10)
+        
+        # Create pipeline
+        self.create_pipeline()
+        
+        # Timer for loop
+        self.timer = self.create_timer(0.01, self.loop)  # 100Hz
+        
+        self.get_logger().info("🚀 Camera Node Started!")
+    
+    def create_pipeline(self):
+        """Create DepthAI pipeline with conditional detection"""
         self.pipeline = dai.Pipeline()
-
-        # 1. Camera (V3 API - use Camera node with .build() and requestOutput)
-        cam_rgb = self.pipeline.create(dai.node.Camera).build()
         
-        # Request two outputs: one for NN (300x300) and one for video streaming (1920x1080 for H.264 compatibility)
-        preview_output = cam_rgb.requestOutput((300, 300), type=dai.ImgFrame.Type.RGB888p)
-        video_output = cam_rgb.requestOutput((1920, 1080), type=dai.ImgFrame.Type.NV12)
-
-        # 2. Neural Network (Object Detection)
-        nn = self.pipeline.create(dai.node.DetectionNetwork)
-        nn.setConfidenceThreshold(0.5)
-        nn.setBlobPath(self.blob_path)
-        nn.setNumInferenceThreads(2)
-        nn.input.setBlocking(False)
-        preview_output.link(nn.input)
-
-        # 3. Encoder (FPV Stream)
-        video_enc = self.pipeline.create(dai.node.VideoEncoder)
-        video_enc.setDefaultProfilePreset(30, dai.VideoEncoderProperties.Profile.H264_BASELINE)
-        video_enc.setBitrate(2000 * 1000)
-        video_enc.setKeyframeFrequency(30)
-        video_enc.setNumBFrames(0)
-        video_output.link(video_enc.input)
-
-        # 4. Create output queues directly from node outputs (V3 style)
-        self.q_h264 = video_enc.bitstream.createOutputQueue(maxSize=1, blocking=False)
-        self.q_nn = nn.out.createOutputQueue(maxSize=1, blocking=False)
-        self.q_preview = preview_output.createOutputQueue(maxSize=1, blocking=False)
+        # 1. Cameras
+        cam_rgb = self.pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
+        mono_left = self.pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)
+        mono_right = self.pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_C)
         
-        # 5. Start Pipeline (V3 API - use pipeline.start() instead of Device)
+        # 2. Stereo Depth
+        stereo = self.pipeline.create(dai.node.StereoDepth)
+        left_output = mono_left.requestOutput((640, 400))
+        right_output = mono_right.requestOutput((640, 400))
+        left_output.link(stereo.left)
+        right_output.link(stereo.right)
+        
+        # 3. Spatial Detection Network
+        spatial_nn = self.pipeline.create(dai.node.SpatialDetectionNetwork).build(cam_rgb, stereo, "yolov6-nano")
+        spatial_nn.setConfidenceThreshold(self.confidence_threshold)
+        spatial_nn.input.setBlocking(False)
+        spatial_nn.setBoundingBoxScaleFactor(0.5)
+        spatial_nn.setDepthLowerThreshold(100)
+        spatial_nn.setDepthUpperThreshold(5000)
+        self.labelMap = spatial_nn.getClasses()
+        
+        # 4. Object Tracker
+        object_tracker = self.pipeline.create(dai.node.ObjectTracker)
+        object_tracker.setDetectionLabelsToTrack([self.target_class])
+        object_tracker.setTrackerType(dai.TrackerType.SHORT_TERM_IMAGELESS)
+        object_tracker.setTrackerIdAssignmentPolicy(dai.TrackerIdAssignmentPolicy.SMALLEST_ID)
+        
+        if self.fullFrameTracking:
+            cam_rgb.requestFullResolutionOutput().link(object_tracker.inputTrackerFrame)
+            object_tracker.inputTrackerFrame.setBlocking(False)
+            object_tracker.inputTrackerFrame.setMaxSize(1)
+        else:
+            spatial_nn.passthrough.link(object_tracker.inputTrackerFrame)
+        
+        spatial_nn.passthrough.link(object_tracker.inputDetectionFrame)
+        spatial_nn.out.link(object_tracker.inputDetections)
+        
+        # 5. Video outputs - 720p BGR (stable format)
+        preview = cam_rgb.requestOutput((1280, 720), type=dai.ImgFrame.Type.BGR888p)
+        
+        # 6. Output queues - balanced for stability and low latency
+        self.q_tracklets = object_tracker.out.createOutputQueue(maxSize=2, blocking=False)
+        self.q_preview = preview.createOutputQueue(maxSize=2, blocking=False)
+        
+        # 7. Start pipeline
         self.pipeline.start()
+        self.get_logger().info("📷 Pipeline started: 1280x720 BGR @ 720p")
         
-        self.get_logger().info("AI Tracking Pipeline Started!")
-
-        # 6. GStreamer
+        # 8. GStreamer pipeline - optimized software encoding (stable)
         Gst.init(None)
-        cmd = (
-            f"appsrc name=source is-live=true do-timestamp=true format=GST_FORMAT_TIME ! "
-            f"video/x-h264,stream-format=byte-stream,alignment=au ! "
+        
+        self.gst_pipeline = Gst.parse_launch(
+            f"appsrc name=source is-live=true do-timestamp=true format=GST_FORMAT_TIME "
+            f"caps=video/x-raw,format=BGR,width=1280,height=720,framerate=30/1 ! "
+            f"queue max-size-buffers=2 leaky=downstream ! "
+            f"videoconvert ! "
+            f"x264enc tune=zerolatency bitrate=2000 speed-preset=ultrafast key-int-max=15 ! "
+            f"video/x-h264,stream-format=byte-stream ! "
             f"h264parse ! "
             f"rtph264pay config-interval=1 pt=96 ! "
             f"udpsink host={self.pc_ip} port={self.udp_port} sync=false async=false"
         )
-        self.pipeline_gst = Gst.parse_launch(cmd)
-        self.appsrc = self.pipeline_gst.get_by_name('source')
-        self.pipeline_gst.set_state(Gst.State.PLAYING)
-
-        self.timer = self.create_timer(0.01, self.loop)
-
-    def on_bbox_received(self, msg):
-        """Receive full bounding box from MAVLink [x, y, w, h] normalized 0-1"""
-        if len(msg.data) >= 4:
-            self.tracking_bbox = msg.data  # [x, y, w, h]
-            self.tracker_initialized = False  # Reset to force new init
-            
-            # ---------------- DEBUG START: Visualize what we received ----------------
-            if self.current_frame is not None:
-                debug_img = self.current_frame.copy()
-                h, w = debug_img.shape[:2]
-                
-                norm_x, norm_y, norm_w, norm_h = msg.data[:4]
-                
-                # Apply SAME Y-axis transformation as tracker init
-                norm_y_opencv = 1.0 - norm_y - norm_h
-                
-                # Convert to pixels
-                px = int(norm_x * w)
-                py = int(norm_y_opencv * h)
-                pw = int(norm_w * w)
-                ph = int(norm_h * h)
-                
-                # Draw the bounding box
-                cv2.rectangle(debug_img, (px, py), (px + pw, py + ph), (0, 255, 255), 3)
-                
-                # Add text
-                debug_text = f"RECV BBOX: [{norm_x:.2f}, {norm_y:.2f}, {norm_w:.2f}, {norm_h:.2f}]"
-                cv2.putText(debug_img, debug_text, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 
-                           0.6, (0, 255, 255), 2)
-                debug_text2 = f"PX: [{px}, {py}, {pw}, {ph}]"
-                cv2.putText(debug_img, debug_text2, (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 
-                           0.6, (0, 255, 255), 2)
-                
-                # Save evidence
-                timestamp = int(time.time())
-                filename = f"/tmp/bbox_received_{timestamp}.jpg"
-                cv2.imwrite(filename, debug_img)
-                self.get_logger().info(f"📸 BBOX EVIDENCE: {filename}")
-            # ---------------- DEBUG END ----------------
-            
-            self.get_logger().info(f"Received BBox: [{msg.data[0]:.2f}, {msg.data[1]:.2f}, {msg.data[2]:.2f}, {msg.data[3]:.2f}]")
-    
-    def on_target_click(self, msg):
-        # User clicked QGC! (Legacy Point message - bbox is better)
-        self.get_logger().info(f"Target Request at: {msg.x:.2f}, {msg.y:.2f}")
-
-    def loop(self):
-        # Check if pipeline is running (V3 API)
-        if not self.pipeline.isRunning(): 
-            return
-
-        # A. Capture Preview Frame for Debug
-        if self.q_preview.has():
-            preview_frame = self.q_preview.get()
-            self.current_frame = preview_frame.getCvFrame()
+        self.appsrc = self.gst_pipeline.get_by_name('source')
+        self.gst_pipeline.set_state(Gst.State.PLAYING)
         
-        # B. Stream Video
-        while self.q_h264.has():
-            data = self.q_h264.get().getData()
+        self.get_logger().info("📡 Streaming 720p with optimized x264enc (stable mode)")
+    
+    def on_bbox_received(self, msg):
+        """Receive ROI from MAVLink"""
+        if len(msg.data) >= 4:
+            self.user_roi = list(msg.data[:4])
+            self.tracking_active = True
+            self.tracking_status = "SEARCHING"
+            self.no_detection_start_time = time.time()
+            self.show_message = False
+            
+            self.get_logger().info(f"📍 ROI received: Tracking activated")
+    
+    def loop(self):
+        if not self.pipeline.isRunning():
+            return
+        
+        # Get tracklets (always running, low CPU when not used)
+        person_in_roi = False
+        track = self.q_tracklets.tryGet()
+        if track is not None and isinstance(track, dai.Tracklets) and self.tracking_active:
+            for t in track.tracklets:
+                if t.status == dai.Tracklet.TrackingStatus.TRACKED and t.label == self.target_class:
+                    roi = t.roi
+                    person_bbox = [roi.x, roi.y, roi.width, roi.height]
+                    
+                    if self.user_roi and self.is_bbox_in_roi(person_bbox, self.user_roi):
+                        person_in_roi = True
+                        # Store for consistent overlay
+                        self.last_bbox = person_bbox
+                        self.last_track_id = t.id
+                        self.last_depth = t.spatialCoordinates.z
+                        self.tracking_status = "TRACKING"
+                        self.show_message = False
+                        
+                        self.get_logger().info(
+                            f"🎯 TRACKING ID:{t.id} Z={int(t.spatialCoordinates.z)}mm",
+                            throttle_duration_sec=1.0
+                        )
+                        break
+        
+        # Get preview frame
+        preview_frame = self.q_preview.tryGet()
+        if preview_frame is not None:
+            frame = preview_frame.getCvFrame()
+            h, w = frame.shape[:2]
+            
+            if self.tracking_active:
+                # Draw overlay using LAST KNOWN bbox (prevents flashing)
+                if self.last_bbox is not None and not self.show_message:
+                    x1 = int(self.last_bbox[0] * w)
+                    y1 = int(self.last_bbox[1] * h)
+                    x2 = int((self.last_bbox[0] + self.last_bbox[2]) * w)
+                    y2 = int((self.last_bbox[1] + self.last_bbox[3]) * h)
+                    
+                    # Blue transparent overlay (80% opacity)
+                    overlay = frame.copy()
+                    cv2.rectangle(overlay, (x1, y1), (x2, y2), (255, 0, 0), -1)
+                    cv2.addWeighted(overlay, 0.8, frame, 0.8, 0, frame)
+                    
+                    # Draw corner brackets
+                    corner_length = 40
+                    thickness = 4
+                    color = (255, 0, 0)  # Blue
+                    
+                    # Top-left corner
+                    cv2.line(frame, (x1, y1), (x1 + corner_length, y1), color, thickness)
+                    cv2.line(frame, (x1, y1), (x1, y1 + corner_length), color, thickness)
+                    
+                    # Top-right corner
+                    cv2.line(frame, (x2, y1), (x2 - corner_length, y1), color, thickness)
+                    cv2.line(frame, (x2, y1), (x2, y1 + corner_length), color, thickness)
+                    
+                    # Bottom-left corner
+                    cv2.line(frame, (x1, y2), (x1 + corner_length, y2), color, thickness)
+                    cv2.line(frame, (x1, y2), (x1, y2 - corner_length), color, thickness)
+                    
+                    # Bottom-right corner
+                    cv2.line(frame, (x2, y2), (x2 - corner_length, y2), color, thickness)
+                    cv2.line(frame, (x2, y2), (x2, y2 - corner_length), color, thickness)
+                    
+                    # Add text
+                    if self.last_track_id is not None:
+                        cv2.putText(frame, f"ID:{self.last_track_id}", (x1, y1-10),
+                                   cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 2)
+                    if self.last_depth is not None:
+                        cv2.putText(frame, f"Z:{int(self.last_depth)}mm", (x1, y1-45),
+                                   cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
+                
+                # Show message if no person detected for 3+ seconds
+                if self.show_message:
+                    self.draw_message(frame, "No person detected in selected area", (0, 0, 255))
+            
+            # Stream frame
+            data = frame.tobytes()
             buf = Gst.Buffer.new_allocate(None, len(data), None)
             buf.fill(0, data)
-            self.appsrc.emit("push-buffer", buf)
-
-        # C. Force Initialize Tracker with User's Bounding Box
-        if self.tracking_bbox is not None and not self.tracker_initialized and self.current_frame is not None:
-            # Unpack normalized coordinates
-            norm_x, norm_y, norm_w, norm_h = self.tracking_bbox[:4]
-            
-            h, w = self.current_frame.shape[:2]
-            
-            # Y-AXIS FLIP for QGC compatibility
-            # QGC sends (x, y) as TOP-LEFT in QGC coords (0,0 = bottom-left)
-            # We need to convert to OpenCV coords (0,0 = top-left)
-            # So: opencv_y = (1.0 - qgc_y) BUT we need the TOP of the box
-            # QGC box goes from y to y+h downward in QGC space
-            # Which is (1-y-h) to (1-y) in OpenCV space
-            norm_y_opencv = 1.0 - norm_y - norm_h  # Top of box in OpenCV coords
-            
-            # Convert to pixels
-            px = int(norm_x * w)
-            py = int(norm_y_opencv * h)
-            pw = int(norm_w * w)
-            ph = int(norm_h * h)
-            
-            # Ensure bbox is within frame bounds
-            px = max(0, min(px, w - 1))
-            py = max(0, min(py, h - 1))
-            pw = max(1, min(pw, w - px))
-            ph = max(1, min(ph, h - py))
-            
-            # Initialize OpenCV tracker (CSRT is good for accuracy, KCF for speed)
-            self.cv_tracker = cv2.TrackerCSRT_create()
-            bbox_tuple = (px, py, pw, ph)
-            self.cv_tracker.init(self.current_frame, bbox_tuple)
-            
-            # Store initial bbox for quality checks
-            self.initial_bbox_area = pw * ph
-            self.tracking_failures = 0
-            
-            # DEBUG: Save initialization frame
-            debug_img = self.current_frame.copy()
-            cv2.rectangle(debug_img, (px, py), (px + pw, py + ph), (0, 255, 0), 3)
-            cv2.putText(debug_img, f"FORCED INIT: [{px},{py},{pw},{ph}]", 
-                       (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
-            timestamp = int(time.time())
-            filename = f"/tmp/tracker_init_{timestamp}.jpg"
-            cv2.imwrite(filename, debug_img)
-            self.get_logger().info(f"📸 INIT SAVED: {filename}")
-            
-            self.tracker_initialized = True
-            self.tracking_id = "FORCED_TRACKING"
-            self.get_logger().info(f"✅ Tracker initialized with forced ROI: [{px}, {py}, {pw}, {ph}]")
-            self.tracking_bbox = None  # Clear after use
+            self.appsrc.emit('push-buffer', buf)
         
-        # D. Update Tracker and Get Results
-        if self.tracker_initialized and self.cv_tracker is not None and self.current_frame is not None:
-            success, bbox = self.cv_tracker.update(self.current_frame)
-            
-            # QUALITY CHECKS
-            tracking_valid = False
-            if success:
-                x, y, w, h = [int(v) for v in bbox]
-                
-                # Check 1: Bbox must be within frame bounds
-                if x >= 0 and y >= 0 and x + w <= self.current_frame.shape[1] and y + h <= self.current_frame.shape[0]:
-                    
-                    # Check 2: Bbox size shouldn't shrink below 20% of original (likely lost)
-                    current_area = w * h
-                    if current_area >= 0.2 * self.initial_bbox_area:
-                        
-                        # Check 3: Bbox shouldn't be too small (minimum 10x10 pixels)
-                        if w >= 10 and h >= 10:
-                            tracking_valid = True
-            
-            if tracking_valid:
-                # Reset failure counter on good tracking
-                self.tracking_failures = 0
-                
-                # Draw tracking box
-                if self.current_frame is not None:
-                    track_img = self.current_frame.copy()
-                    cv2.rectangle(track_img, (x, y), (x + w, y + h), (0, 255, 0), 2)
-                    cv2.putText(track_img, "TRACKING", (x, y - 10), 
-                               cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
-                
-                # Calculate center (for flight commands)
-                center_x = x + w // 2
-                center_y = y + h // 2
-                
-                # Calculate normalized position relative to frame center
-                frame_center_x = self.current_frame.shape[1] // 2
-                frame_center_y = self.current_frame.shape[0] // 2
-                error_x = (center_x - frame_center_x) / frame_center_x  # -1.0 to 1.0
-                error_y = (center_y - frame_center_y) / frame_center_y  # -1.0 to 1.0
-                
-                self.get_logger().info(f"✅ TRACKING: Box=[{x},{y},{w},{h}] Error=[{error_x:.2f},{error_y:.2f}]")
-                
-                # TODO: Send velocity commands to PX4 based on error_x, error_y
-                # error_x: negative = target left, positive = target right
-                # error_y: negative = target up, positive = target down
-                
+        # Handle timeout
+        if self.tracking_active:
+            if person_in_roi:
+                self.no_detection_start_time = None
+                self.show_message = False
             else:
-                # Tracking quality failed
-                self.tracking_failures += 1
-                self.get_logger().warn(f"⚠️ Tracking quality check failed! Failures: {self.tracking_failures}/3")
+                # Start timer when person not detected
+                if self.no_detection_start_time is None:
+                    self.no_detection_start_time = time.time()
                 
-                # After 3 consecutive failures, give up
-                if self.tracking_failures >= 3:
-                    self.get_logger().error("❌ TRACKING LOST! Resetting to manual control.")
-                    self.tracker_initialized = False
-                    self.cv_tracker = None
-                    self.tracking_id = None
-                    
-                    # TODO: Send command to PX4 to switch to POSITION mode (manual control)
-                    # This would be done via MAVROS or similar:
-                    # - Stop sending velocity commands
-                    # - Send mode change command to PX4
-                    # - Log for operator to take over
+                elapsed = time.time() - self.no_detection_start_time
+                
+                # Show message after 1 second (prevents flashing from frame gaps)
+                if elapsed >= 1.0:
+                    self.show_message = True
+                    self.last_bbox = None  # Clear box when showing message
+                
+                # Give up after 5 seconds
+                if elapsed >= 5.0:
+                    self.tracking_active = False
+                    self.user_roi = None
+                    self.last_bbox = None
+                    self.show_message = False
+                    self.get_logger().info("📡 No person for 5s: Returning to clean mode")
+    
+    def is_bbox_in_roi(self, bbox, roi):
+        """Check bbox overlap with ROI"""
+        b_x1, b_y1 = bbox[0], bbox[1]
+        b_x2, b_y2 = bbox[0] + bbox[2], bbox[1] + bbox[3]
+        r_x1, r_y1 = roi[0], roi[1]
+        r_x2, r_y2 = roi[0] + roi[2], roi[1] + roi[3]
+        
+        if b_x2 < r_x1 or b_x1 > r_x2:
+            return False
+        if b_y2 < r_y1 or b_y1 > r_y2:
+            return False
+        return True
+    
+    def draw_message(self, frame, text, color):
+        """Draw centered message box on frame"""
+        h, w = frame.shape[:2]
+        
+        # Calculate text size
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        font_scale = 1.5
+        thickness = 3
+        text_size = cv2.getTextSize(text, font, font_scale, thickness)[0]
+        
+        # Center box
+        box_w = text_size[0] + 60
+        box_h = text_size[1] + 60
+        box_x = (w - box_w) // 2
+        box_y = (h - box_h) // 2
+        
+        # Draw semi-transparent background
+        overlay = frame.copy()
+        cv2.rectangle(overlay, (box_x, box_y), (box_x + box_w, box_y + box_h), (0, 0, 0), -1)
+        cv2.addWeighted(overlay, 0.7, frame, 0.3, 0, frame)
+        
+        # Draw border
+        cv2.rectangle(frame, (box_x, box_y), (box_x + box_w, box_y + box_h), color, 4)
+        
+        # Draw text
+        text_x = box_x + 30
+        text_y = box_y + box_h - 30
+        cv2.putText(frame, text, (text_x, text_y), font, font_scale, color, thickness)
+    
+    def destroy_node(self):
+        """Cleanup"""
+        try:
+            if self.pipeline and self.pipeline.isRunning():
+                self.pipeline.stop()
+            if self.gst_pipeline:
+                self.gst_pipeline.set_state(Gst.State.NULL)
+        except:
+            pass
+        super().destroy_node()
 
 def main(args=None):
     rclpy.init(args=args)
-    node = SmartTrackingNode()
-    rclpy.spin(node)
+    node = CameraNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
 
 if __name__ == '__main__':
     main()
