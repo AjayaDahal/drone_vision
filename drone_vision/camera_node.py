@@ -3,9 +3,11 @@ import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import Point
 from std_msgs.msg import Float32MultiArray
+from drone_vision.msg import PersonTracking
 import depthai as dai
 import cv2
 import time
+import math
 import gi
 
 gi.require_version('Gst', '1.0')
@@ -16,7 +18,7 @@ class CameraNode(Node):
         super().__init__('camera_node')
         
         # Configuration
-        self.pc_ip = "192.168.1.184"
+        self.pc_ip = "192.168.1.207"
         self.udp_port = 5600
         self.confidence_threshold = 0.5
         self.target_class = 0  # Person class in COCO
@@ -27,7 +29,7 @@ class CameraNode(Node):
         self.tracking_active = False
         self.last_bbox = None  # Store last known bbox to prevent flashing
         self.last_track_id = None
-        self.last_depth = None
+        self.last_depth = None  # Distance in meters
         self.tracking_status = "IDLE"
         self.no_detection_start_time = None
         self.show_message = False
@@ -36,6 +38,10 @@ class CameraNode(Node):
         # Subscribers
         self.bbox_sub = self.create_subscription(
             Float32MultiArray, '/vision/tracking_bbox', self.on_bbox_received, 10)
+        
+        # Publishers - tracking data for drone control
+        self.tracking_pub = self.create_publisher(
+            PersonTracking, '/vision/person_tracking', 10)
         
         # Create pipeline
         self.create_pipeline()
@@ -145,12 +151,17 @@ class CameraNode(Node):
                         # Store for consistent overlay
                         self.last_bbox = person_bbox
                         self.last_track_id = t.id
-                        self.last_depth = t.spatialCoordinates.z
+                        
+                        # Calculate true 3D distance (not just Z-depth)
+                        spatial = t.spatialCoordinates
+                        distance_mm = math.sqrt(spatial.x**2 + spatial.y**2 + spatial.z**2)
+                        self.last_depth = distance_mm / 1000.0  # Convert mm to meters
+                        
                         self.tracking_status = "TRACKING"
                         self.show_message = False
                         
                         self.get_logger().info(
-                            f"🎯 TRACKING ID:{t.id} Z={int(t.spatialCoordinates.z)}mm",
+                            f"🎯 TRACKING ID:{t.id} Distance={self.last_depth:.2f}m (xyz=[{spatial.x:.0f},{spatial.y:.0f},{spatial.z:.0f}]mm)",
                             throttle_duration_sec=1.0
                         )
                         break
@@ -200,7 +211,7 @@ class CameraNode(Node):
                         cv2.putText(frame, f"ID:{self.last_track_id}", (x1, y1-10),
                                    cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 2)
                     if self.last_depth is not None:
-                        cv2.putText(frame, f"Z:{int(self.last_depth)}mm", (x1, y1-45),
+                        cv2.putText(frame, f"Dist:{self.last_depth:.2f}m", (x1, y1-45),
                                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
                 
                 # Show message if no person detected for 3+ seconds
@@ -218,6 +229,18 @@ class CameraNode(Node):
             if person_in_roi:
                 self.no_detection_start_time = None
                 self.show_message = False
+                
+                # Publish tracking data for drone control
+                if self.last_bbox is not None and self.last_depth is not None:
+                    tracking_msg = PersonTracking()
+                    tracking_msg.detected = True
+                    tracking_msg.track_id = int(self.last_track_id) if self.last_track_id else 0
+                    tracking_msg.bbox_x = self.last_bbox[0]
+                    tracking_msg.bbox_y = self.last_bbox[1]
+                    tracking_msg.bbox_w = self.last_bbox[2]
+                    tracking_msg.bbox_h = self.last_bbox[3]
+                    tracking_msg.depth_z = float(self.last_depth)  # Distance in meters
+                    self.tracking_pub.publish(tracking_msg)
             else:
                 # Start timer when person not detected
                 if self.no_detection_start_time is None:
