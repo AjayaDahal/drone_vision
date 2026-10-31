@@ -34,7 +34,10 @@ class FollowParams:
     max_forward_speed_mps: float = 1.0
     max_backward_speed_mps: float = 1.0
     backoff_speed_mps: float = 0.5
+    escape_climb_speed_mps: float = 0.4
     range_filter_alpha: float = 0.5
+    range_outlier_gate_m: float = 1.5
+    range_outlier_persist: int = 3
 
     kp_yaw: float = 1.5
     yaw_deadband_deg: float = 2.0
@@ -83,6 +86,10 @@ class FollowParams:
             errors.append('target_velocity_feedforward must be in [0, 1]')
         if self.range_rate_filter_tau_s < 0.0:
             errors.append('range_rate_filter_tau_s must be >= 0')
+        if self.range_outlier_gate_m <= 0.0 or self.range_outlier_persist < 1:
+            errors.append('need range_outlier_gate_m > 0 and range_outlier_persist >= 1')
+        if self.escape_climb_speed_mps < 0.0:
+            errors.append('escape_climb_speed_mps must be >= 0')
         if not 0.0 < self.camera_hfov_deg < 180.0:
             errors.append('camera_hfov_deg must be in (0, 180)')
         if not -90.0 <= self.camera_pitch_deg <= 90.0:
@@ -107,6 +114,7 @@ class Target:
     x_m: float = 0.0
     y_m: float = 0.0
     z_m: float = 0.0
+    stamp: Optional[float] = None  # receive time; repeated observations share a stamp
 
 
 @dataclass
@@ -285,21 +293,32 @@ class FollowController:
         self.previous = VelocityCommand()
         self.range_filtered: Optional[float] = None
         self.range_rate: float = 0.0
+        self.last_stamp: Optional[float] = None
+        self.outlier_count = 0
 
-    def _update_range(self, range_raw: Optional[float], dt: float) -> None:
+    def _update_range(self, range_raw: Optional[float], dt_obs: float) -> None:
+        """Update range + range-rate estimates from ONE new camera observation."""
         p = self.params
         if range_raw is None:
             self.range_filtered = None
             self.range_rate = 0.0
+            self.outlier_count = 0
             return
         if self.range_filtered is None:
-            self.range_filtered = range_raw
-            self.range_rate = 0.0
+            self.range_filtered, self.range_rate, self.outlier_count = range_raw, 0.0, 0
             return
+        if range_raw - self.range_filtered > p.range_outlier_gate_m:
+            # A sudden jump AWAY (stereo depth hitting the background) would surge the drone
+            # toward the person: ignore it unless it persists, then restart the estimate.
+            self.outlier_count += 1
+            if self.outlier_count >= p.range_outlier_persist:
+                self.range_filtered, self.range_rate, self.outlier_count = range_raw, 0.0, 0
+            return
+        self.outlier_count = 0
         previous = self.range_filtered
         self.range_filtered += p.range_filter_alpha * (range_raw - self.range_filtered)
-        raw_rate = (self.range_filtered - previous) / dt
-        gain = dt / (p.range_rate_filter_tau_s + dt)
+        raw_rate = (self.range_filtered - previous) / dt_obs
+        gain = dt_obs / (p.range_rate_filter_tau_s + dt_obs)
         self.range_rate += gain * (raw_rate - self.range_rate)
 
     def target_radial_speed(self, vehicle: Vehicle, bearing: float) -> float:
@@ -318,18 +337,29 @@ class FollowController:
         max_delta = p.max_accel_mps2 * dt
 
         range_raw = horizontal_range(target, math.radians(p.camera_pitch_deg))
-        self._update_range(range_raw, dt)
+        if target.stamp is None or target.stamp != self.last_stamp:
+            dt_obs = dt
+            if target.stamp is not None and self.last_stamp is not None:
+                dt_obs = clamp(target.stamp - self.last_stamp, 1e-3, 1.0)
+            self.last_stamp = target.stamp
+            self._update_range(range_raw, dt_obs)
+        known = [r for r in (range_raw, self.range_filtered) if r is not None]
+        range_check = min(known) if known else None
+        too_close = range_check is not None and range_check < p.min_distance_m
 
         bearing = bearing_to_target(target, p)
         yaw_rate = yaw_rate_for_bearing(bearing, p)
 
         feedforward = self.target_radial_speed(vehicle, bearing)
-        vx = slew(forward_speed(range_raw, self.range_filtered, p, feedforward),
+        vx = slew(forward_speed(range_check, self.range_filtered, p, feedforward),
                   self.previous.vx, max_delta)
-        if range_raw is not None and range_raw < p.min_distance_m:
+        if too_close:
             vx = min(vx, 0.0)
 
         up = slew(nominal_up_speed(target, vehicle, p), -self.previous.vz, max_delta)
+        if too_close:
+            # Gain vertical separation as well as backing away; the envelope still caps it.
+            up = max(up, p.escape_climb_speed_mps)
         up = apply_altitude_envelope(up, vehicle.altitude_m, vehicle.ground_clearance_m, p)
 
         vx, vy = apply_geofence(vx, 0.0, vehicle, p)

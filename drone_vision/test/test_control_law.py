@@ -81,15 +81,26 @@ def test_acceleration_is_limited():
     assert cmd.vx == pytest.approx(FollowParams().max_accel_mps2 * DT)
 
 
-def walk(params, person_speed, seconds=30.0):
-    """1-D follow: the drone flies exactly the commanded vx; returns (final gap, min gap)."""
+def walk(params, person_speed, seconds=30.0, obs_every=1):
+    """
+    Simulate a 1-D follow; the drone flies exactly the commanded vx.
+
+    Returns (final gap, min gap).
+
+    With obs_every > 1 the camera delivers a new (stamped) observation only every N control
+    ticks, like the ~10 Hz tracker on USB 2 versus the 20 Hz control loop.
+    """
     ctl = FollowController(params)
     drone, person, v_drone, min_gap = 0.0, 4.0, 0.0, math.inf
-    for _ in range(int(seconds / DT)):
+    target = None
+    for tick in range(int(seconds / DT)):
         person += person_speed * DT
         vehicle = mid_band()
         vehicle.forward_speed_mps = v_drone
-        cmd, _ = ctl.update(person_ahead(person - drone), vehicle, DT)
+        if tick % obs_every == 0:
+            target = person_ahead(person - drone)
+            target.stamp = tick * DT
+        cmd, _ = ctl.update(target, vehicle, DT)
         v_drone = cmd.vx
         drone += v_drone * DT
         min_gap = min(min_gap, person - drone)
@@ -98,6 +109,11 @@ def walk(params, person_speed, seconds=30.0):
 
 def test_feedforward_removes_lag_behind_walking_person():
     gap, _ = walk(FollowParams(), 0.5)
+    assert gap == pytest.approx(2.0, abs=0.25)
+
+
+def test_feedforward_works_with_slower_camera_than_control_loop():
+    gap, _ = walk(FollowParams(), 0.5, obs_every=2)
     assert gap == pytest.approx(2.0, abs=0.25)
 
 
@@ -171,6 +187,60 @@ def test_near_ground_forces_climb():
 
 def test_unknown_altitude_means_no_vertical_motion():
     assert settle(person_ahead(2.0), Vehicle(north_m=0.0, east_m=0.0, yaw_rad=0.0)).vz == 0.0
+
+
+# --------------------------------------------- premortem: close approach / depth outliers
+def test_escape_climb_when_person_too_close():
+    cmd = settle(person_ahead(0.8), mid_band(altitude=1.5))
+    assert cmd.vz < 0.0 and cmd.vx < 0.0
+
+
+def test_escape_climb_never_exceeds_ceiling():
+    cmd = settle(person_ahead(0.8), mid_band(altitude=2.95))
+    assert cmd.vz >= 0.0
+
+
+def stamped(distance, stamp):
+    target = person_ahead(distance)
+    target.stamp = stamp
+    return target
+
+
+def test_single_far_depth_outlier_does_not_surge_toward_person():
+    ctl = FollowController(FollowParams())
+    for i in range(60):
+        ctl.update(stamped(2.0, i * DT), mid_band(), DT)
+    cmd, debug = ctl.update(stamped(6.0, 60 * DT), mid_band(), DT)
+    assert cmd.vx <= 0.05
+    assert debug.range_m == pytest.approx(2.0, abs=0.05)
+
+
+def test_persistent_far_jump_is_accepted():
+    ctl = FollowController(FollowParams())
+    for i in range(60):
+        ctl.update(stamped(2.0, i * DT), mid_band(), DT)
+    for i in range(60, 63):
+        _, debug = ctl.update(stamped(6.0, i * DT), mid_band(), DT)
+    assert debug.range_m == pytest.approx(6.0)
+
+
+def test_sudden_close_reading_is_trusted_immediately():
+    ctl = FollowController(FollowParams())
+    for i in range(60):
+        ctl.update(stamped(2.0, i * DT), mid_band(), DT)
+    cmd, _ = ctl.update(stamped(0.7, 60 * DT), mid_band(), DT)
+    assert cmd.vx <= 0.0 and cmd.vz < 0.0
+
+
+def test_repeated_observation_does_not_update_range_rate():
+    ctl = FollowController(FollowParams())
+    ctl.update(stamped(3.0, 0.0), mid_band(), DT)
+    ctl.update(stamped(2.9, 0.1), mid_band(), DT)
+    rate = ctl.range_rate
+    repeated = stamped(2.9, 0.1)
+    for _ in range(5):
+        ctl.update(repeated, mid_band(), DT)
+    assert ctl.range_rate == rate
 
 
 def test_margin_blocks_further_descent_near_floor():
