@@ -1,0 +1,82 @@
+# drone_vision runtime parameters (units: m, s, m/s, deg unless noted).
+# Read docs/SAFETY.md before changing anything in the drone_control section.
+
+camera_node:
+  ros__parameters:
+    gcs_host: "192.168.1.207"          # laptop that receives the H.264 video (QGC)
+    video_port: 5600
+    stream_enabled: true
+    stream_width: 1280
+    stream_height: 720
+    stream_fps: 30.0
+    stream_bitrate_kbps: 2000
+    model: "yolov6-nano"
+    model_cache_dir: "~/.depthai_cached_models"   # absolute => works offline and from any cwd
+    confidence_threshold: 0.5
+    depth_lower_mm: 100
+    depth_upper_mm: 10000              # stereo depth beyond ~6 m is coarse but fine for approach
+    bbox_scale_factor: 0.5
+    search_timeout_s: 5.0              # give up if no person is found in the operator's box
+    lost_timeout_s: 3.0                # release the ID lock after this long without the person
+    min_roi_overlap: 0.3
+
+mavlink_listener:
+  ros__parameters:
+    mavlink_url: "udpin:0.0.0.0:14560"  # where QGC's DEBUG_FLOAT_ARRAY "TARGET" arrives
+    message_name: "TARGET"
+
+drone_control:
+  ros__parameters:
+    # --- link (see config/mavlink-router.conf) ---
+    mavlink_url: "udpin:0.0.0.0:14540"  # mavlink-router local endpoint (direct serial: "/dev/serial0")
+    mavlink_baud: 921600                # only used for serial URLs
+    mavlink_source_system: 1
+    mavlink_source_component: 191       # MAV_COMP_ID_ONBOARD_COMPUTER
+    target_system: 0                    # 0 = lock onto the first PX4 autopilot heartbeat
+    control_rate_hz: 20.0
+    link_timeout_s: 2.0
+    telemetry_timeout_s: 1.0
+    # --- target handling ---
+    target_timeout_s: 0.5               # older detections are ignored (vehicle holds)
+    target_lost_timeout_s: 15.0         # lost this long after acquisition => failsafe
+    # --- failsafe / preflight ---
+    failsafe_mode: "HOLD"               # HOLD | POSCTL | LAND | RTL
+    battery_warn_percent: 30.0          # cannot enable below this
+    battery_critical_percent: 20.0      # failsafe below this (keep above PX4 BAT_CRIT_THR)
+    require_gps: true
+    min_gps_fix_type: 3
+    min_gps_satellites: 6
+    altitude_violation_margin_m: 0.5    # failsafe if this far outside the band
+    authority_speed_margin_mps: 1.0     # faster than we could command => PX4/pilot is flying
+    authority_vertical_margin_mps: 0.6
+    # --- follow behaviour ---
+    target_distance_m: 2.0
+    min_distance_m: 1.0
+    distance_deadband_m: 0.2
+    kp_forward: 0.6
+    target_velocity_feedforward: 1.0
+    range_rate_filter_tau_s: 0.6
+    max_forward_speed_mps: 1.0
+    max_backward_speed_mps: 1.0         # >= normal walking pace toward the drone
+    backoff_speed_mps: 0.5
+    range_filter_alpha: 0.5
+    kp_yaw: 1.5
+    yaw_deadband_deg: 2.0
+    max_yaw_rate_deg: 30.0
+    vertical_mode: "altitude_hold"      # or "center_target"
+    target_altitude_m: 1.5              # level camera: stay below head height to keep the person in view
+    kp_altitude: 0.8
+    kp_vertical_image: 0.6
+    max_vertical_speed_mps: 0.3
+    max_accel_mps2: 1.0
+    # --- safety envelope (relative to PX4 home = takeoff point) ---
+    min_altitude_m: 0.91                # 3 ft
+    max_altitude_m: 3.05                # 10 ft
+    envelope_margin_m: 0.15
+    recovery_speed_mps: 0.25
+    min_ground_clearance_m: 0.5         # needs a downward DISTANCE_SENSOR
+    geofence_radius_m: 30.0
+    geofence_margin_m: 3.0
+    # --- camera geometry ---
+    camera_hfov_deg: 69.0
+    camera_pitch_deg: 0.0               # positive = tilted down; measure your mount!

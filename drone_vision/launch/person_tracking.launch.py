@@ -1,32 +1,33 @@
-#!/usr/bin/env python3
-"""
-Person Tracking Launch File
-Launches OAK-D camera node with person detection and MAVLink ROI listener.
-Streams 1920x1080 video to UDP:5600 with blue overlay when tracking.
-"""
+"""Hardware launch: QGC target listener + OAK-D camera + PX4 follow controller."""
+
 from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.conditions import IfCondition
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.substitutions import FindPackageShare
+
 
 def generate_launch_description():
+    config = LaunchConfiguration('config')
+    default_config = PathJoinSubstitution(
+        [FindPackageShare('drone_vision'), 'config', 'drone_vision.yaml'])
+
+    def node(executable, enabled_arg):
+        return Node(package='drone_vision', executable=executable, name=executable,
+                    output='screen', parameters=[config],
+                    condition=IfCondition(LaunchConfiguration(enabled_arg)))
+
     return LaunchDescription([
-        # MAVLink listener - receives ROI from QGC
-        Node(
-            package='drone_vision',
-            executable='mavlink_listener',
-            name='mavlink_listener',
-            output='screen',
-            parameters=[{
-                'use_sim_time': False
-            }]
-        ),
-        # Camera node - OAK-D person tracking with overlay
-        Node(
-            package='drone_vision',
-            executable='camera_node',
-            name='camera_node',
-            output='screen',
-            parameters=[{
-                'use_sim_time': False
-            }]
-        ),
+        DeclareLaunchArgument('config', default_value=default_config,
+                              description='Parameter file for all drone_vision nodes'),
+        DeclareLaunchArgument('listener', default_value='true',
+                              description='Start mavlink_listener (QGC target selection)'),
+        DeclareLaunchArgument('camera', default_value='true',
+                              description='Start camera_node (OAK-D)'),
+        DeclareLaunchArgument('control', default_value='true',
+                              description='Start drone_control (PX4 follow controller)'),
+        node('mavlink_listener', 'listener'),
+        node('camera_node', 'camera'),
+        node('drone_control', 'control'),
     ])
