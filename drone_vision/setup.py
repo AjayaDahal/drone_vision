@@ -29,6 +29,7 @@ setup(
             'drone_control = drone_vision.drone_control:main',
             'sim_person_node = drone_vision.sim_person_node:main',
             'fake_px4 = drone_vision.fake_px4:main',
+            'preflight_check = drone_vision.preflight:main',
         ],
     },
 )

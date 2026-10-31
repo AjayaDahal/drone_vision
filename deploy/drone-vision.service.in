@@ -1,0 +1,21 @@
+# drone_vision OAK-D follow-me stack. Installed by deploy/setup_companion.sh.
+[Unit]
+Description=drone_vision OAK-D follow-me stack
+Wants=mavlink-router.service
+After=network.target mavlink-router.service
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@HOME@
+# Keep ROS 2 traffic on this computer: nobody on the field Wi-Fi can command the drone.
+Environment=ROS_LOCALHOST_ONLY=1
+Environment=ROS_DOMAIN_ID=42
+ExecStart=/bin/bash -c 'source /opt/ros/humble/setup.bash && source @WS@/install/setup.bash && exec ros2 launch drone_vision person_tracking.launch.py'
+KillSignal=SIGINT
+TimeoutStopSec=20
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

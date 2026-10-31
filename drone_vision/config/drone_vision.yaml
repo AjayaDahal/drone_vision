@@ -3,15 +3,22 @@
 
 camera_node:
   ros__parameters:
-    gcs_host: "192.168.1.207"          # laptop that receives the H.264 video (QGC)
+    gcs_host: "auto"                   # follow the QGC laptop's address (learned by mavlink_listener)
+    gcs_host_fallback: "192.168.1.207" # used until QGC has been heard
     video_port: 5600
     stream_enabled: true
-    stream_width: 1280
+    stream_width: 1280                 # USB3 link
     stream_height: 720
     stream_fps: 30.0
+    usb2_stream_width: 960             # USB2 link: lighter stream so tracking is not starved
+    usb2_stream_height: 540
+    usb2_stream_fps: 20.0
     stream_bitrate_kbps: 2000
-    model: "yolov6-nano"
-    model_cache_dir: "~/.depthai_cached_models"   # absolute => works offline and from any cwd
+    model_path: "~/.local/share/drone_vision/models/YOLOv6_Nano-R2_COCO_512x288.rvc2.tar.xz"
+    model: "yolov6-nano"               # zoo fallback only if model_path is missing
+    model_cache_dir: "~/.depthai_cached_models"
+    model_auto_update: false           # never let the zoo swap the model between test and field day
+    camera_upside_down: false          # set true if the OAK-D is mounted rotated 180 degrees
     confidence_threshold: 0.5
     depth_lower_mm: 100
     depth_upper_mm: 10000              # stereo depth beyond ~6 m is coarse but fine for approach
@@ -19,6 +26,9 @@ camera_node:
     search_timeout_s: 5.0              # give up if no person is found in the operator's box
     lost_timeout_s: 3.0                # release the ID lock after this long without the person
     min_roi_overlap: 0.3
+    max_center_jump: 0.25              # locked ID jumping further = tracker ID swap -> LOST
+    max_depth_jump_m: 2.0
+    show_status_overlay: true          # follow state / PX4 config / Pi health on the video
 
 mavlink_listener:
   ros__parameters:
@@ -39,7 +49,11 @@ drone_control:
     # --- target handling ---
     target_timeout_s: 0.5               # older detections are ignored (vehicle holds)
     target_lost_timeout_s: 15.0         # lost this long after acquisition => failsafe
-    # --- failsafe / preflight ---
+    camera_timeout_s: 2.0               # camera_node silent this long = camera offline
+    # --- engagement / failsafe / preflight ---
+    enable_on_offboard: true            # pilot's RC switch to OFFBOARD enables follow (no SSH)
+    require_px4_safety_params: true     # refuse to follow if PX4's own geofence is off
+    require_rangefinder: false          # true = refuse to follow without a downward rangefinder
     failsafe_mode: "HOLD"               # HOLD | POSCTL | LAND | RTL
     battery_warn_percent: 30.0          # cannot enable below this
     battery_critical_percent: 20.0      # failsafe below this (keep above PX4 BAT_CRIT_THR)
@@ -49,6 +63,8 @@ drone_control:
     altitude_violation_margin_m: 0.5    # failsafe if this far outside the band
     authority_speed_margin_mps: 1.0     # faster than we could command => PX4/pilot is flying
     authority_vertical_margin_mps: 0.6
+    authority_persistence_s: 0.5        # short gusts must not switch follow mode off
+    monitor_pi_health: true             # under-voltage / throttling warnings to QGC
     # --- follow behaviour ---
     target_distance_m: 2.0
     min_distance_m: 1.0
@@ -59,7 +75,10 @@ drone_control:
     max_forward_speed_mps: 1.0
     max_backward_speed_mps: 1.0         # >= normal walking pace toward the drone
     backoff_speed_mps: 0.5
+    escape_climb_speed_mps: 0.4         # also climb away when someone is inside min_distance
     range_filter_alpha: 0.5
+    range_outlier_gate_m: 1.5           # sudden "farther" depth readings must persist...
+    range_outlier_persist: 3            # ...for this many frames before they are believed
     kp_yaw: 1.5
     yaw_deadband_deg: 2.0
     max_yaw_rate_deg: 30.0
