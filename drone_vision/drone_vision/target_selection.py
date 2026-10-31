@@ -62,10 +62,13 @@ class TargetLock:
     IDLE, SEARCHING, LOCKED, LOST = 'IDLE', 'SEARCHING', 'LOCKED', 'LOST'
 
     def __init__(self, search_timeout_s: float = 5.0, lost_timeout_s: float = 3.0,
-                 min_overlap: float = 0.3):
+                 min_overlap: float = 0.3, max_center_jump: float = 0.25,
+                 max_depth_jump_m: float = 2.0):
         self.search_timeout_s = search_timeout_s
         self.lost_timeout_s = lost_timeout_s
         self.min_overlap = min_overlap
+        self.max_center_jump = max_center_jump
+        self.max_depth_jump_m = max_depth_jump_m
         self.clear()
 
     def clear(self) -> None:
@@ -74,6 +77,7 @@ class TargetLock:
         self.locked_id: Optional[int] = None
         self.since = 0.0
         self.last_track: Optional[Track] = None
+        self.last_seen = 0.0
 
     def select(self, roi: Roi, now: float) -> None:
         self.clear()
@@ -105,19 +109,43 @@ class TargetLock:
             self.state = self.LOCKED
             self.locked_id = best.track_id
             self.last_track = best
+            self.last_seen = now
             return best, f'locked onto person ID {best.track_id}'
         if now - self.since > self.search_timeout_s:
             self.clear()
             return None, 'no person found in the selected area'
         return None, None
 
+    def _implausible_jump(self, track: Track, now: float) -> bool:
+        """Detect the locked ID reappearing where that person cannot have moved (ID swap)."""
+        last = self.last_track
+        if last is None:
+            return False
+        elapsed = max(0.0, now - self.last_seen)
+        (cx, cy), (lx, ly) = track.center, last.center
+        if math.hypot(cx - lx, cy - ly) > self.max_center_jump + 0.5 * elapsed:
+            return True
+        z, last_z = track.spatial_mm[2], last.spatial_mm[2]
+        if z > 0.0 and last_z > 0.0:
+            return abs(z - last_z) / 1000.0 > self.max_depth_jump_m + 2.0 * elapsed
+        return False
+
     def _follow(self, tracks, now):
         match = next((t for t in tracks if t.track_id == self.locked_id), None)
         if match is not None and match.status == TRACKED:
-            event = f'person ID {self.locked_id} reacquired' if self.state == self.LOST else None
-            self.state = self.LOCKED
-            self.last_track = match
-            return match, event
+            if not self._implausible_jump(match, now):
+                event = None
+                if self.state == self.LOST:
+                    event = f'person ID {self.locked_id} reacquired'
+                self.state = self.LOCKED
+                self.last_track = match
+                self.last_seen = now
+                return match, event
+            if self.state == self.LOCKED:
+                self.state = self.LOST
+                self.since = now
+                return None, f'person ID {self.locked_id} jumped (possible ID swap) - holding'
+            match = None
         if self.state == self.LOCKED:
             self.state = self.LOST
             self.since = now

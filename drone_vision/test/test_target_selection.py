@@ -18,15 +18,25 @@ def locked_on_left_person():
     return lock
 
 
+def centre_gradually(lock, track_id=7, start=0.08, end=0.42, extra=()):
+    """Slide the box across over ~1 s at 10 Hz, as when the drone yaws toward the person."""
+    track = None
+    steps = 12
+    for i in range(1, steps + 1):
+        x = start + (end - start) * i / steps
+        track, _ = lock.update([person(track_id, x)] + list(extra), now=0.1 + 0.1 * i)
+    return track
+
+
 def test_target_stays_locked_after_drone_centres_it():
     lock = locked_on_left_person()
-    track, _ = lock.update([person(7, 0.42)], now=0.2)
+    track = centre_gradually(lock)
     assert track is not None and track.track_id == 7
 
 
 def test_stranger_in_original_roi_does_not_steal_lock():
     lock = locked_on_left_person()
-    track, _ = lock.update([person(7, 0.42), person(9, 0.08)], now=0.2)
+    track = centre_gradually(lock, extra=[person(9, 0.08)])
     assert track.track_id == 7
 
 
@@ -95,3 +105,40 @@ def test_parse_roi(values, expected):
         assert result is None
     else:
         assert result == pytest.approx(expected)
+
+
+# ------------------------------------------------- premortem F16: tracker ID swap guard
+def test_locked_id_teleporting_across_the_frame_is_treated_as_swap():
+    lock = locked_on_left_person()
+    track, event = lock.update([person(7, 0.70)], now=0.2)
+    assert track is None and 'ID swap' in event
+    assert lock.state == TargetLock.LOST
+
+
+def test_swapped_id_is_never_followed_while_it_stays_away():
+    lock = locked_on_left_person()
+    lock.update([person(7, 0.70)], now=0.2)
+    track, _ = lock.update([person(7, 0.71)], now=0.3)
+    assert track is None
+
+
+def test_depth_jump_counts_as_swap():
+    lock = locked_on_left_person()
+    far = Track(track_id=7, status=TRACKED, x=0.08, y=0.2, width=0.15, height=0.6,
+                spatial_mm=(0.0, 0.0, 7000.0))
+    track, event = lock.update([far], now=0.2)
+    assert track is None and 'ID swap' in event
+
+
+def test_normal_walking_motion_keeps_lock():
+    lock = locked_on_left_person()
+    for i in range(1, 10):
+        track, _ = lock.update([person(7, 0.08 + 0.04 * i)], now=0.1 + 0.1 * i)
+        assert track is not None
+
+
+def test_plausible_reappearance_after_occlusion_reacquires():
+    lock = locked_on_left_person()
+    lock.update([person(7, 0.08, status=LOST)], now=0.2)
+    track, event = lock.update([person(7, 0.45)], now=1.2)
+    assert track is not None and 'reacquired' in event

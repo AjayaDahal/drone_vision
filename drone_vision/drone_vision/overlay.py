@@ -45,6 +45,21 @@ def draw_banner(frame: np.ndarray, text: str, color=WHITE) -> None:
     cv2.putText(frame, text, (15, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.9, color, 2)
 
 
+def draw_status(frame: np.ndarray, lines, color=WHITE) -> None:
+    """Operator status strip at the bottom of the video (one entry per line)."""
+    lines = [line for line in lines if line]
+    if not lines:
+        return
+    h, w = frame.shape[:2]
+    line_height = 28
+    top = max(0, h - line_height * len(lines) - 10)
+    region = frame[top:h, 0:w]
+    cv2.addWeighted(np.zeros_like(region), 0.5, region, 0.5, 0, dst=region)
+    for i, line in enumerate(lines):
+        cv2.putText(frame, line[:90], (10, top + 22 + i * line_height),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.65, color, 2)
+
+
 def draw_message(frame: np.ndarray, text: str, color=RED) -> None:
     """Centred message box for operator events (e.g. no person in the selected area)."""
     h, w = frame.shape[:2]

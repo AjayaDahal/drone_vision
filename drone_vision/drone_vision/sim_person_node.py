@@ -20,7 +20,7 @@ from rclpy.node import Node
 @dataclass
 class CameraModel:
     hfov_deg: float = 69.0
-    vfov_deg: float = 42.0
+    vfov_deg: float = 54.5  # detector's 4:3 field of view (OAK-D RGB, YOLOv6n 512x384)
     pitch_deg: float = 0.0
     max_depth_m: float = 10.0
     max_detection_range_m: float = 12.0
@@ -110,7 +110,7 @@ class SimPersonNode(Node):
             'pattern': 'line', 'person_start_north': 6.0, 'person_start_east': 0.0,
             'speed_mps': 0.6, 'path_length_m': 8.0, 'person_height_m': 1.7, 'start_delay_s': 10.0,
             'publish_rate_hz': 15.0, 'occlusion_every_s': 0.0, 'occlusion_duration_s': 2.0,
-            'camera_hfov_deg': 69.0, 'camera_vfov_deg': 42.0, 'camera_pitch_deg': 0.0,
+            'camera_hfov_deg': 69.0, 'camera_vfov_deg': 54.5, 'camera_pitch_deg': 0.0,
             'max_depth_m': 10.0, 'max_detection_range_m': 12.0,
         }
         for name, value in params.items():

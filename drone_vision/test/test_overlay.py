@@ -28,3 +28,12 @@ def test_box_at_frame_edge_does_not_crash():
 def test_message_box_fits_frame():
     frame = np.zeros((288, 512, 3), np.uint8)
     draw_message(frame, 'No person detected in selected area')
+
+
+def test_status_strip_only_touches_the_bottom_of_the_frame():
+    from drone_vision.overlay import draw_status
+    frame = np.full((540, 960, 3), 150, np.uint8)
+    draw_status(frame, ['TRACKING | OFFBOARD | 2.1 m', 'PX4 CONFIG: GF_ACTION=None'])
+    assert (frame[10, 10] == 150).all()
+    assert not (frame[530, 5] == 150).all()
+    draw_status(frame, [])

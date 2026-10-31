@@ -5,7 +5,8 @@ std_msgs/Header header          # stamp = time the tracklet frame was processed
 bool detected                   # false while the locked target is temporarily lost
 int32 track_id                  # DepthAI ObjectTracker ID of the locked target, -1 if none
 
-# Bounding box in normalized image coordinates [0, 1]: origin top-left, x right, y down.
+# Bounding box, normalized to the DETECTOR's full field of view [0, 1] (4:3 for the default
+# model; the 16:9 video stream is a centred crop of it): origin top-left, x right, y down.
 # center_x/center_y are the box CENTER (not its corner).
 float32 center_x
 float32 center_y
