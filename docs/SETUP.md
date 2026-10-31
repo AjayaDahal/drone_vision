@@ -1,43 +1,65 @@
 # Setup — companion computer, PX4 and QGC
 
-## 1. Link architecture (replaces the old QGC-forwarding link)
+Short version (once per Pi):
+
+```bash
+cd ~/drone_ws/src/drone_vision
+deploy/setup_companion.sh --dry-run      # preview
+sudo deploy/setup_companion.sh           # apply (idempotent, keeps backups), then reboot
+ros2 run drone_vision preflight_check    # must show 0 FAIL before every field session
+```
+
+## 1. Link architecture
 
 ```
  Flight controller TELEM2 ──UART 921600── Raspberry Pi: mavlink-router ──┬─ udp 14540 → drone_control
                                                                          ├─ udp 14560 → mavlink_listener
-                                                                         └─ udp 14550 → QGC laptop (Wi-Fi)
- camera_node ── H.264/RTP udp 5600 ──────────────────────────────────────→ QGC video
+                                                                         └─ udp 14550 ← QGC connects (Wi-Fi)
+ QGC ── heartbeat (2nd target host of its UDP link) ──────────────────── udp 14560 → mavlink_listener
+ QGC fork ── ROI packet DEBUG_FLOAT_ARRAY "TARGET" to roiUdpTargetIP ─── udp 14560 → mavlink_listener
+ camera_node ── H.264/RTP udp 5600 ──→ the IP QGC's packets come from (learned automatically)
 ```
 
-`drone_control` must talk to PX4 directly (through mavlink-router), **not** through QGC's
-"MAVLink forwarding": QGC forwarding is one-way (vehicle → forward target), so commands sent
-back through it never reach PX4.
+* `drone_control` must talk to PX4 directly (through mavlink-router), **not** through QGC's
+  "MAVLink forwarding", which is one-way (vehicle → forward target).
+* No laptop IP is configured on the Pi: QGC connects *to* the Pi, and the video follows the
+  address QGC's packets to UDP 14560 come from (`gcs_host: auto`). Until QGC has been heard
+  there, video goes to `gcs_host_fallback` — hence the second target host in §5.
 
-### Wiring and PX4 serial setup
+### Serial wiring (why the setup script matters)
 * Pi GPIO14 (TX) → TELEM2 RX, GPIO15 (RX) → TELEM2 TX, GND → GND. Do not connect 5 V.
-* Enable the Pi UART (`raspi-config` → Interface → Serial: login shell **no**, hardware **yes**).
-* PX4 parameters: `MAV_1_CONFIG` = TELEM 2, `MAV_1_MODE` = Onboard, `SER_TEL2_BAUD` = 921600.
+* Out of the box this Pi's GPIO14/15 carry the **Linux console and a login prompt**, on the
+  **mini-UART** (baud rate tied to the core clock), while Bluetooth uses the good PL011 UART.
+  PX4 would receive boot messages instead of MAVLink. `setup_companion.sh` removes
+  `console=serial0` from `cmdline.txt`, adds `dtoverlay=disable-bt` to `config.txt` and
+  disables `serial-getty@ttyS0` / `hciuart`. After reboot `/dev/serial0 → ttyAMA0`.
+* PX4: `MAV_1_CONFIG` = TELEM 2, `MAV_1_MODE` = Onboard, `SER_TEL2_BAUD` = 921600.
 
 ### mavlink-router
-Build/install it from https://github.com/mavlink-router/mavlink-router, then:
-```bash
-sudo mkdir -p /etc/mavlink-router
-sudo cp drone_vision/config/mavlink-router.conf /etc/mavlink-router/main.conf   # edit the QGC IP
-sudo systemctl enable --now mavlink-router
-```
+Not packaged for Ubuntu 22.04: build it from https://github.com/mavlink-router/mavlink-router
+(meson + ninja), then re-run `setup_companion.sh`, which installs
+`config/mavlink-router.conf` as `/etc/mavlink-router/main.conf` and enables the service.
 
-## 2. PX4 safety parameters (set these before any flight)
+### Field network
+Use a small travel router (or a phone hotspot) that both the Pi and the laptop join, or run a
+hotspot on the Pi. **Give the Pi a fixed address** (DHCP reservation on the router): the
+custom QGC needs it as a literal IP (§5). Wi-Fi power saving is turned off by the setup
+script (a NetworkManager setting, or on Ubuntu Server images like this one `iw` plus a
+networkd-dispatcher hook) — otherwise expect multi-second stalls.
 
-| Parameter | Suggested | Why |
+## 2. PX4 safety parameters (drone_control verifies these and refuses to follow otherwise)
+
+| Parameter | Suggested | Checked by drone_control |
 |---|---|---|
-| `GF_ACTION` | Hold mode (or Land mode) | PX4-side geofence action |
-| `GF_MAX_HOR_DIST` | 30 m | hard horizontal fence (node's soft fence acts first) |
-| `GF_MAX_VER_DIST` | 3.5 m | hard ceiling slightly above the node's 3.05 m band |
-| `RTL_RETURN_ALT` | ≤ `GF_MAX_VER_DIST` (or use Land actions) | default 60 m RTL climb would breach the fence |
-| `COM_OF_LOSS_T` | 1.0 s | offboard-loss detection time |
-| `COM_OBL_RC_ACT` | Hold mode or Position mode | what PX4 does if drone_control/Pi/link dies |
-| `BAT_LOW_THR` / `BAT_CRIT_THR` / `COM_LOW_BAT_ACT` | keep `BAT_CRIT_THR` below the node's 20 % | battery failsafe owned by PX4 |
-| RC | kill switch + mode switch with Position and Offboard | pilot takeover |
+| `GF_ACTION` | Hold mode (or Land mode) | **blocks** if None/Warning; warns on Terminate |
+| `GF_MAX_HOR_DIST` | 35 m (just outside the node's 30 m) | **blocks** if 0 |
+| `GF_MAX_VER_DIST` | 3.5 m | **blocks** if 0 |
+| `RTL_RETURN_ALT` | ≤ `GF_MAX_VER_DIST` | warns if above (RTL would breach the fence) |
+| `COM_OF_LOSS_T` | 1.0 s | warns if > 2 s |
+| `COM_OBL_RC_ACT` | Hold mode or Position mode | **blocks** if Terminate/Disarm (a Pi crash would drop the vehicle); warns on Stabilized |
+| `BAT_CRIT_THR` | below the node's `battery_critical_percent` (20 %) | warns otherwise |
+| `COM_RCL_EXCEPT` | must **not** exempt Offboard | not checked |
+| RC | kill switch + mode switch with Position and Offboard | — |
 
 ## 3. Software on the Pi
 
@@ -50,27 +72,48 @@ colcon build --packages-select drone_vision_interfaces drone_vision
 source install/setup.bash
 ```
 
-* Use the **system** Python (`/usr/bin/python3`). Do not activate `~/drone_ws/.venv`: it has
-  NumPy 2 and no OpenCV/PyGObject, so `camera_node` cannot run in it.
-* Do not mix `--symlink-install` and normal builds in one workspace; if you switch, delete
-  `build/` and `install/` first.
-* `src/depthai-ros` is not used by drone_vision (it uses the DepthAI 3 Python API) and
-  `ros-humble-depthai-ros` is installed from apt; the checkout carries `COLCON_IGNORE`.
-* The YOLOv6-nano model is cached in `~/.depthai_cached_models` (parameter
-  `model_cache_dir`). Run `camera_node` once with internet before a field day; offline it uses
-  the cache. `~/drone_ws/models/*.blob` are not used.
+* The stack runs as the systemd service `drone-vision` (installed by the setup script) with
+  `ROS_LOCALHOST_ONLY=1` and `ROS_DOMAIN_ID=42`; your shell gets the same via `.bashrc`.
+  `journalctl -u drone-vision -f` shows the logs; flight logs (rosbags) go to `~/drone_vision_logs`.
+* Use the **system** Python. Do not activate `~/drone_ws/.venv` (NumPy 2, no OpenCV/PyGObject).
+* Do not mix `--symlink-install` and normal builds; if you switch, delete `build/` and `install/`.
+* `src/depthai-ros` is not used (it carries `COLCON_IGNORE`); `ros-humble-depthai-ros` is on apt.
+* The detector is loaded from a **pinned archive**
+  (`~/.local/share/drone_vision/models/YOLOv6_Nano-R2_COCO_512x288.rvc2.tar.xz`, copied by the
+  setup script); only if that file is missing does the node fall back to the DepthAI zoo
+  cache, with a warning in the log.
 
-## 4. Camera mount
+## 4. Camera
 
-Measure the OAK-D's downward tilt and set `camera_pitch_deg` in `config/drone_vision.yaml`
-(0 = level). It is used to compute the true horizontal distance to the person. With a level
-camera keep `target_altitude_m` below head height (default 1.5 m) — see
-[SAFETY.md](SAFETY.md) §5.
+* Plug the OAK-D into a **blue USB3 port with a USB3 cable**. On USB2 the node falls back to a
+  960x540@20 stream and shows a warning on the video (tracking still runs at ~20 Hz).
+* Measure the downward tilt and set `camera_pitch_deg`; set `camera_upside_down: true` if the
+  OAK-D is mounted rotated 180°. Verify on the bench: a person stepping to the drone's right
+  must make `ros2 topic echo /vision/person_tracking` show `x_m` > 0 and move the box right.
+* With a level camera keep `target_altitude_m` below head height (default 1.5 m).
 
 ## 5. QGC
 
-* Video: Application Settings → Video → UDP h.264, port 5600.
-* Vehicle link: QGC auto-connects to mavlink-router's UDP 14550 endpoint.
-* Target selection: the custom QGC build sends `DEBUG_FLOAT_ARRAY` named `TARGET` with
-  `[x, y, w, h]` normalized to the video (top-left origin); mavlink-router delivers it to
-  `mavlink_listener` on UDP 14560.
+Custom build: `AjayaDahal/qgroundcontrol`, branch `feature/roi-tracking`. On every laptop
+that will fly (settings are per machine):
+
+1. **Comm Links → Add → UDP**, auto-connect, target hosts **`<pi>:14550`** (mavlink-router)
+   **and `<pi>:14560`** (mavlink_listener). `<pi>` = the Pi's fixed IP (`px4-wizard-pi.local`
+   also works, but QGC resolves it once when the target is added and stores the IP). QGC
+   sends its 1 Hz heartbeat to both; the one on 14560 tells the Pi where to send the video.
+2. **General → ROI UDP target IP (`roiUdpTargetIP`) = the Pi's IP.** It defaults to
+   `127.0.0.1` (for SITL), and this build parses it as a literal IP only (no hostnames). With
+   a wrong value selections silently go nowhere.
+3. **Video → UDP h.264, port 5600.**
+4. Check: `ros2 run drone_vision preflight_check --live` must show `GCS PASS ground station
+   heard at <laptop-ip>`, and a box drawn on the video must produce a `LOCKED` banner.
+
+* The selection is one UDP packet with no acknowledgement: if no `SEARCHING`/`LOCKED` banner
+  appears within a second, draw the box again.
+* This build normalizes the box to the whole video widget, not to the picture inside it, so
+  a window whose shape differs from 16:9 shifts the box (see [PREMORTEM.md](PREMORTEM.md) G3).
+  Always check that the box the drone draws is on the right person before Offboard.
+* Without the custom QGC: point the drone at the person and run
+  `ros2 service call /vision/select_center_target std_srvs/srv/Trigger`.
+* Messages prefixed `DV:` in QGC come from drone_control (enable/refusal reasons, failsafes,
+  camera offline, Pi under-voltage, position jumps).
