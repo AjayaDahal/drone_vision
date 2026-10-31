@@ -225,6 +225,36 @@ def test_dialect_is_mavlink2_common():
     assert hasattr(mavlink, 'MAVLink_debug_float_array_message')
 
 
+def test_px4_bytewise_int_param_is_decoded(link):
+    import struct
+    feed(link, px4_heartbeat(3))
+    raw_int = struct.unpack('<f', struct.pack('<i', 2))[0]
+    feed(link, incoming(1, 1, 'param_value_encode', b'GF_ACTION', raw_int,
+                        mavlink.MAV_PARAM_TYPE_INT32, 1000, 1),
+         incoming(1, 1, 'param_value_encode', b'GF_MAX_VER_DIST', 3.5,
+                  mavlink.MAV_PARAM_TYPE_REAL32, 1000, 2))
+    assert link.state.params == {'GF_ACTION': 2.0, 'GF_MAX_VER_DIST': 3.5}
+
+
+def test_request_params_sends_param_request_read(link):
+    feed(link, px4_heartbeat(3))
+    link.request_params(['GF_ACTION'])
+    req = link.conn.sent()[-1]
+    assert req.get_type() == 'PARAM_REQUEST_READ'
+    assert req.param_id == 'GF_ACTION' and req.param_index == -1
+
+
+def test_position_jump_is_detected(link):
+    feed(link, px4_heartbeat(6),
+         incoming(1, 1, 'local_position_ned_encode', 0, 0.0, 0.0, -1.5, 0, 0, 0))
+    link.clock.t += 0.05
+    feed(link, incoming(1, 1, 'local_position_ned_encode', 0, 0.05, 0.0, -1.5, 1.0, 0, 0))
+    assert link.state.position_jumps == 0
+    link.clock.t += 0.05
+    feed(link, incoming(1, 1, 'local_position_ned_encode', 0, 6.0, 0.0, -1.5, 1.0, 0, 0))
+    assert link.state.position_jumps == 1
+
+
 def test_companion_heartbeat_identifies_as_onboard_controller(link):
     link.send_heartbeat()
     hb = link.conn.sent()[-1]

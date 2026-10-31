@@ -16,6 +16,7 @@ Run on the bench:  ros2 run drone_vision fake_px4 --auto-offboard 5
 
 import argparse
 import math
+import struct
 import time
 
 from drone_vision.px4_link import mavlink, PX4_MODES, px4_mode_name
@@ -23,6 +24,13 @@ from pymavlink import mavutil
 
 POSCTL = PX4_MODES['POSCTL']
 OFFBOARD = PX4_MODES['OFFBOARD']
+INT32 = mavlink.MAV_PARAM_TYPE_INT32
+REAL32 = mavlink.MAV_PARAM_TYPE_REAL32
+SAFE_PARAMS = {
+    'GF_ACTION': (2, INT32), 'GF_MAX_HOR_DIST': (35.0, REAL32), 'GF_MAX_VER_DIST': (3.5, REAL32),
+    'RTL_RETURN_ALT': (3.0, REAL32), 'COM_OF_LOSS_T': (1.0, REAL32),
+    'COM_OBL_RC_ACT': (5, INT32), 'BAT_CRIT_THR': (0.07, REAL32),
+}
 
 
 class FakePx4:
@@ -49,6 +57,8 @@ class FakePx4:
         self.link_down = False
         self.inject_gcs_heartbeat = False
         self.rtl_altitude_m = 15.0
+        self.params = dict(SAFE_PARAMS)
+        self.disturbance = (0.0, 0.0, 0.0)
         self._next_send = {}
         self.gcs = mavlink.MAVLink(self.conn, srcSystem=255, srcComponent=190)
 
@@ -92,8 +102,21 @@ class FakePx4:
                 self.setpoint_time = now
             elif kind == 'COMMAND_LONG' and msg.target_system in (0, 1):
                 self._command(msg, now)
+            elif kind == 'PARAM_REQUEST_READ' and msg.target_system in (0, 1):
+                self._param_value(msg.param_id)
             elif kind == 'STATUSTEXT':
                 self.status_texts.append(msg.text)
+
+    def _param_value(self, name):
+        if name not in self.params:
+            return
+        value, param_type = self.params[name]
+        # PX4 "bytewise" encoding: int32 bit pattern carried in the float field.
+        wire = (struct.unpack('<f', struct.pack('<i', int(value)))[0] if param_type == INT32
+                else float(value))
+        index = sorted(self.params).index(name)
+        self.conn.mav.param_value_send(name.encode('ascii'), wire, param_type,
+                                       len(self.params), index)
 
     def _command(self, msg, now):
         result = mavlink.MAV_RESULT_ACCEPTED
@@ -145,6 +168,9 @@ class FakePx4:
         self._receive(now)
         if self.armed:
             vn, ve, vd, yaw_rate = self._velocity_target(now)
+            vn += self.disturbance[0]
+            ve += self.disturbance[1]
+            vd += self.disturbance[2]
             alpha = min(1.0, dt / 0.3)
             self.v_north += alpha * (vn - self.v_north)
             self.v_east += alpha * (ve - self.v_east)

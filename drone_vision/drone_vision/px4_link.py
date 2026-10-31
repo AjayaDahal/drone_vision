@@ -17,6 +17,7 @@ import os
 import time
 from typing import Callable, Dict, Optional, Tuple
 
+from drone_vision.checks import decode_param_value
 from pymavlink import mavutil
 
 # PX4 speaks MAVLink 2. Select the v2 'common' dialect explicitly instead of relying on
@@ -128,6 +129,8 @@ class VehicleState:
     last_ground_clearance: Optional[float] = None
 
     command_acks: Dict[int, Tuple[int, float]] = field(default_factory=dict)
+    params: Dict[str, float] = field(default_factory=dict)
+    position_jumps: int = 0
 
     @property
     def mode_name(self) -> str:
@@ -219,9 +222,21 @@ class Px4Link:
         self.state.system_status = msg.system_status
 
     def _on_local_position_ned(self, msg) -> None:
-        self.state.x, self.state.y, self.state.z = msg.x, msg.y, msg.z
-        self.state.vx, self.state.vy, self.state.vz = msg.vx, msg.vy, msg.vz
-        self.state.last_local_position = self.clock()
+        now = self.clock()
+        s = self.state
+        if s.x is not None and s.last_local_position is not None:
+            dt = now - s.last_local_position
+            moved = math.sqrt((msg.x - s.x) ** 2 + (msg.y - s.y) ** 2 + (msg.z - s.z) ** 2)
+            speed = max(math.sqrt(msg.vx ** 2 + msg.vy ** 2 + msg.vz ** 2), 5.0)
+            if dt < 1.0 and moved > speed * dt + 1.0:
+                # EKF reset / GPS glitch: the local frame jumped. Absolute setpoints captured
+                # before the jump now point somewhere else.
+                s.position_jumps += 1
+                self.log.warning(f'Local position jumped {moved:.1f} m in {dt:.2f} s '
+                                 '(estimator reset?)')
+        s.x, s.y, s.z = msg.x, msg.y, msg.z
+        s.vx, s.vy, s.vz = msg.vx, msg.vy, msg.vz
+        s.last_local_position = now
 
     def _on_attitude(self, msg) -> None:
         self.state.yaw = msg.yaw
@@ -257,6 +272,19 @@ class Px4Link:
 
     def _on_command_ack(self, msg) -> None:
         self.state.command_acks[msg.command] = (msg.result, self.clock())
+
+    def _on_param_value(self, msg) -> None:
+        name = msg.param_id.strip('\x00') if isinstance(msg.param_id, str) else (
+            msg.param_id.decode('ascii', 'ignore').strip('\x00'))
+        self.state.params[name] = decode_param_value(msg.param_value, msg.param_type)
+
+    def request_params(self, names) -> None:
+        """Ask the autopilot for specific parameters (answers arrive as PARAM_VALUE)."""
+        if self.state.sysid is None:
+            return
+        system, component = self._target()
+        for name in names:
+            self.conn.mav.param_request_read_send(system, component, name.encode('ascii'), -1)
 
     # ------------------------------------------------------------------ queries
     def link_ok(self, timeout_s: float) -> bool:
