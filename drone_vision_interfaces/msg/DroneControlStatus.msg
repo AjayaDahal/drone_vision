@@ -9,9 +9,15 @@ string flight_mode              # PX4 mode name decoded from HEARTBEAT.custom_mo
 bool offboard                   # true when PX4 is in OFFBOARD mode
 
 # Node state
-bool tracking_enabled           # set by /vision/enable_tracking
+bool tracking_enabled           # set by /vision/enable_tracking or by switching PX4 to OFFBOARD
 string state                    # DISABLED | NOT_IN_OFFBOARD | HOLD | TRACKING | FAILSAFE | NO_LINK | DISARMED
 string last_event               # most recent failsafe / takeover / rejection reason
+
+# Readiness
+bool px4_config_ok              # PX4 safety parameters read and acceptable
+string px4_config_issues        # blocking problems and warnings about PX4's own safety setup
+bool camera_ok                  # PersonTracking received within camera_timeout_s
+string health_warnings          # companion computer power / thermal problems right now
 
 # Telemetry (NaN when unknown)
 float32 altitude_m              # height above home (up positive)

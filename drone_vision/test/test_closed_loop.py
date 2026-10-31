@@ -46,7 +46,8 @@ class Flight:
     def __init__(self, px4_kwargs=None, **params):
         self.clock = SimClock()
         port = free_udp_port()
-        settings = {'mavlink_url': f'udpin:127.0.0.1:{port}', 'target_lost_timeout_s': 3.0}
+        settings = {'mavlink_url': f'udpin:127.0.0.1:{port}', 'target_lost_timeout_s': 3.0,
+                    'monitor_pi_health': False}
         settings.update(params)
         self.node = DroneControlNode(
             clock=self.clock,
@@ -55,6 +56,7 @@ class Flight:
         self.person = [6.0, 0.0]
         self.person_velocity = (0.0, 0.0)
         self.person_visible = True
+        self.camera_publishing = True
         self.camera = CameraModel()
         self.tick = 0
         self.reset_stats()
@@ -89,7 +91,7 @@ class Flight:
             self.person[0] += self.person_velocity[0] * dt
             self.person[1] += self.person_velocity[1] * dt
             self.px4.step(dt)
-            if self.tick % 7 == 0:
+            if self.tick % 7 == 0 and self.camera_publishing:
                 self.node.on_person_tracking(self.observe())
             if self.tick % 5 == 0:
                 time.sleep(0.0005)
@@ -359,3 +361,125 @@ def test_gps_requirement_can_be_disabled(flight_factory):
     f = flight_factory(require_gps=False, px4_kwargs={'gps_satellites': 0, 'gps_fix': 0})
     f.run(3.0)
     assert f.enable().success
+
+
+# ------------------------------------------------------- premortem field-failure scenarios
+def statustexts(f):
+    return ' | '.join(f.px4.status_texts)
+
+
+def test_offboard_switch_enables_tracking_without_ssh(flight_factory):
+    f = flight_factory()
+    f.run(2.0)
+    assert f.px4.pilot_set_mode('OFFBOARD')
+    f.run(3.0)
+    assert f.node.enabled and f.node.state_name == 'TRACKING'
+    assert 'tracking enabled' in statustexts(f)
+
+
+def test_restarted_node_does_not_resume_control_of_vehicle_in_offboard(flight_factory):
+    f = flight_factory()
+    f.px4.mode = (6, 0)
+    f.px4.setpoint = type('Hold', (), {'coordinate_frame': 8, 'vx': 0.0, 'vy': 0.0, 'vz': 0.0,
+                                       'yaw_rate': 0.0})()
+    f.px4.setpoint_time = f.clock.t
+    f.run(4.0)
+    assert f.px4.mode_name == 'OFFBOARD'
+    assert not f.node.enabled and f.node.state_name == 'DISABLED'
+
+
+def test_unsafe_px4_geofence_blocks_follow_mode(flight_factory):
+    f = flight_factory()
+    f.px4.params['GF_ACTION'] = (0, 6)
+    f.run(3.0)
+    response = f.enable()
+    assert not response.success and 'GF_ACTION' in response.message
+    assert f.px4.pilot_set_mode('OFFBOARD')
+    f.run(2.0)
+    assert not f.node.enabled
+    assert 'not following' in statustexts(f)
+
+
+def test_px4_safety_check_can_be_waived(flight_factory):
+    f = flight_factory(require_px4_safety_params=False)
+    f.px4.params['GF_ACTION'] = (0, 6)
+    f.run(3.0)
+    assert f.enable().success
+
+
+def test_short_gust_does_not_switch_follow_off(flight_factory):
+    f = flight_factory()
+    f.start_tracking()
+    f.run(5.0)
+    f.px4.v_east += 4.0
+    doubted = False
+    for _ in range(20):
+        f.run(0.1)
+        doubted = doubted or f.node.authority_doubt is not None
+    assert doubted, 'the gust must trip the instantaneous authority check'
+    assert f.node.enabled and f.node.state_name == 'TRACKING'
+
+
+def test_sustained_overspeed_disables_without_mode_command(flight_factory):
+    f = flight_factory()
+    f.start_tracking()
+    f.run(5.0)
+    f.px4.disturbance = (3.0, 0.0, 0.0)
+    f.run(2.0)
+    assert not f.node.enabled
+    assert f.px4.mode_commands == []
+
+
+def test_estimator_position_jump_does_not_fly_vehicle_back(flight_factory):
+    f = flight_factory(target_lost_timeout_s=60.0)
+    f.start_tracking()
+    f.run(5.0)
+    f.person_visible = False
+    f.run(1.0)
+    f.px4.north += 6.0
+    after_jump = f.px4.north
+    f.run(3.0)
+    assert abs(f.px4.north - after_jump) < 0.5
+    assert 'position jump' in statustexts(f)
+
+
+def test_offboard_outside_envelope_while_disabled_does_not_move(flight_factory):
+    f = flight_factory(px4_kwargs={'altitude_m': 4.0})
+    f.run(2.0)
+    assert f.px4.pilot_set_mode('OFFBOARD')
+    f.run(5.0)
+    assert not f.node.enabled
+    assert abs(f.px4.altitude - 4.0) < 0.1
+    assert 'altitude' in statustexts(f)
+
+
+def test_camera_offline_blocks_enable(flight_factory):
+    f = flight_factory()
+    f.camera_publishing = False
+    f.run(3.0)
+    response = f.enable()
+    assert not response.success and 'camera' in response.message
+
+
+def test_camera_dropout_while_tracking_holds_reports_and_fails_safe(flight_factory):
+    f = flight_factory()
+    f.start_tracking()
+    f.run(5.0)
+    f.camera_publishing = False
+    f.run(2.5)
+    assert f.node.state_name == 'HOLD'
+    assert 'camera offline' in statustexts(f)
+    f.run(2.0)
+    assert HOLD_CMD in f.px4.mode_commands
+
+
+def test_required_rangefinder_blocks_enable_without_sensor(flight_factory):
+    f = flight_factory(require_rangefinder=True)
+    f.run(3.0)
+    assert 'rangefinder' in f.enable().message
+
+
+def test_missing_rangefinder_warns_flat_ground_only(flight_factory):
+    f = flight_factory()
+    f.start_tracking()
+    assert 'flat ground only' in statustexts(f)
