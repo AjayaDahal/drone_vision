@@ -29,6 +29,7 @@ setup(
         'console_scripts': [
             'camera_node = drone_vision.camera_node:main',
             'mavlink_listener = drone_vision.mavlink_listener:main',
+            'drone_control = drone_vision.drone_control:main',
         ],
     },
 )
