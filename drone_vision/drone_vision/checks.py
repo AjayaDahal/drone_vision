@@ -118,8 +118,9 @@ def check_uart(serial0_target: Optional[str], cmdline: str, getty_active: Dict[s
     if serial0_target is None:
         findings.append((FAIL, 'no /dev/serial0: enable_uart=1 missing in config.txt'))
     elif serial0_target.endswith('ttyS0'):
-        findings.append((FAIL, 'serial0 is the mini-UART (ttyS0): its baud rate drifts with the '
-                               'core clock - add dtoverlay=disable-bt'))
+        findings.append((FAIL, 'serial0 is the mini-UART (ttyS0): small FIFO, no parity or '
+                               'error detection, drops bytes at 921600 baud - add '
+                               'dtoverlay=disable-bt'))
     else:
         findings.append((PASS, f'serial0 -> {serial0_target} (PL011)'))
     consoles = [arg for arg in cmdline.split()
@@ -199,6 +200,44 @@ def check_gcs(gcs_host: Optional[str]) -> List[Finding]:
         return [(PASS, f'ground station heard at {gcs_host}: video is sent there')]
     return [(WARN, 'QGC not heard on UDP 14560: video goes to gcs_host_fallback - add '
                    '<pi-ip>:14560 as a target host of the QGC UDP link (docs/SETUP.md)')]
+
+
+def check_resources(load1: float, cpus: int, mem_available_mb: float,
+                    vscode_running: bool) -> List[Finding]:
+    """Companion headroom; VS Code Remote + Pylance alone took ~1.5 GB and load 18 on this Pi."""
+    findings = []
+    if vscode_running:
+        findings.append((WARN, 'VS Code Remote server is running here (GBs of RAM, CPU for '
+                               'Pylance): disconnect VS Code from the drone before flying'))
+    if mem_available_mb < 300.0:
+        findings.append((FAIL, f'only {mem_available_mb:.0f} MB RAM available: the vision and '
+                               'control nodes will be starved'))
+    elif mem_available_mb < 700.0:
+        findings.append((WARN, f'only {mem_available_mb:.0f} MB RAM available'))
+    if load1 > cpus:
+        findings.append((WARN, f'CPU overloaded: load {load1:.1f} on {cpus} cores'))
+    if not findings:
+        findings.append((PASS, f'load {load1:.1f} on {cpus} cores, '
+                               f'{mem_available_mb:.0f} MB RAM available'))
+    return findings
+
+
+def check_boot_service(enabled: str, active: str, linger: str) -> List[Finding]:
+    """`systemctl --user is-enabled/is-active drone-vision` and the user's Linger setting."""
+    findings = []
+    if enabled != 'enabled':
+        findings.append((WARN, 'the stack does not start at boot: run '
+                               'deploy/setup_companion.sh'))
+    elif linger != 'yes':
+        findings.append((WARN, 'drone-vision starts only after a login: '
+                               'loginctl enable-linger (deploy/setup_companion.sh)'))
+    else:
+        findings.append((PASS, 'stack starts at boot (drone-vision user service)'))
+    if active == 'failed':
+        findings.append((FAIL, 'drone-vision service failed: journalctl --user -u drone-vision'))
+    elif active == 'active':
+        findings.append((PASS, 'drone-vision service running'))
+    return findings
 
 
 def check_disk(free_bytes: int) -> List[Finding]:

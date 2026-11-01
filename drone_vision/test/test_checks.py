@@ -3,9 +3,9 @@
 import struct
 
 from drone_vision.checks import (
-    check_disk, check_gcs, check_oak, check_power, check_ros_env, check_uart,
-    check_wifi_power_save, decode_param_value, evaluate_px4_params, FAIL, parse_throttled, PASS,
-    pi_health_warnings, WARN)
+    check_boot_service, check_disk, check_gcs, check_oak, check_power, check_resources,
+    check_ros_env, check_uart, check_wifi_power_save, decode_param_value, evaluate_px4_params,
+    FAIL, parse_throttled, PASS, pi_health_warnings, WARN)
 import pytest
 
 SAFE = {'GF_ACTION': 2, 'GF_MAX_HOR_DIST': 35.0, 'GF_MAX_VER_DIST': 3.5,
@@ -123,3 +123,19 @@ def test_gcs_heard():
     assert levels(check_gcs('192.168.4.23')) == [PASS]
     findings = check_gcs(None)
     assert levels(findings) == [WARN] and '14560' in findings[0][1]
+
+
+def test_resources_as_measured_on_this_pi_with_vscode_attached():
+    findings = check_resources(load1=18.2, cpus=4, mem_available_mb=512, vscode_running=True)
+    assert levels(findings) == [WARN, WARN, WARN]
+    assert 'VS Code' in findings[0][1]
+    assert levels(check_resources(0.8, 4, 250, False)) == [FAIL]
+    assert levels(check_resources(0.8, 4, 2400, False)) == [PASS]
+
+
+def test_boot_service():
+    assert levels(check_boot_service('enabled', 'active', 'yes')) == [PASS, PASS]
+    assert levels(check_boot_service('enabled', 'inactive', 'no')) == [WARN]
+    assert levels(check_boot_service('disabled', 'inactive', 'yes')) == [WARN]
+    assert levels(check_boot_service('', '', '')) == [WARN]  # not installed
+    assert FAIL in levels(check_boot_service('enabled', 'failed', 'yes'))

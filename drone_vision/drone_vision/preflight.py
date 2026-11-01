@@ -9,6 +9,7 @@ Exit status 1 if anything FAILs. The checks themselves live in checks.py.
 """
 
 import argparse
+import getpass
 import math
 import os
 import shutil
@@ -17,8 +18,8 @@ import sys
 import time
 
 from drone_vision.checks import (
-    check_disk, check_gcs, check_oak, check_power, check_ros_env, check_uart,
-    check_wifi_power_save, FAIL, PASS, WARN)
+    check_boot_service, check_disk, check_gcs, check_oak, check_power, check_resources,
+    check_ros_env, check_uart, check_wifi_power_save, FAIL, PASS, WARN)
 
 MODEL = '~/.local/share/drone_vision/models/YOLOv6_Nano-R2_COCO_512x288.rvc2.tar.xz'
 COLORS = {PASS: '\033[32m', WARN: '\033[33m', FAIL: '\033[31m'}
@@ -57,6 +58,32 @@ def _oak_devices():
     return devices
 
 
+def _mem_available_mb():
+    for line in (_read('/proc/meminfo') or '').splitlines():
+        if line.startswith('MemAvailable:'):
+            return int(line.split()[1]) / 1024.0
+    return float('inf')
+
+
+def _vscode_running():
+    for pid in filter(str.isdigit, os.listdir('/proc')):
+        try:
+            with open(f'/proc/{pid}/cmdline', 'rb') as f:
+                if b'.vscode-server' in f.read():
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def _boot_service_findings():
+    def user_unit(verb):
+        return (_run('systemctl', '--user', verb, 'drone-vision.service') or '').strip()
+    linger = _run('loginctl', 'show-user', getpass.getuser(), '-p', 'Linger', '--value')
+    return check_boot_service(user_unit('is-enabled'), user_unit('is-active'),
+                              (linger or '').strip())
+
+
 def system_findings():
     serial0 = os.path.realpath('/dev/serial0') if os.path.exists('/dev/serial0') else None
     findings = [('UART', f) for f in check_uart(
@@ -70,6 +97,9 @@ def system_findings():
     findings += [('WIFI', f) for f in check_wifi_power_save(
         os.path.exists('/sys/class/net/wlan0'), _run('iw', 'dev', 'wlan0', 'get', 'power_save'))]
     findings += [('DISK', f) for f in check_disk(shutil.disk_usage(os.path.expanduser('~')).free)]
+    findings += [('LOAD', f) for f in check_resources(
+        os.getloadavg()[0], os.cpu_count() or 1, _mem_available_mb(), _vscode_running())]
+    findings += [('BOOT', f) for f in _boot_service_findings()]
     model = os.path.expanduser(MODEL)
     findings.append(('MODEL', (PASS, 'pinned detector archive present') if os.path.isfile(model)
                      else (WARN, f'pinned model missing ({model}); the zoo copy may change')))
