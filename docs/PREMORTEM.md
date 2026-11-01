@@ -105,7 +105,7 @@ variant, and the mitigations below work with the fork as it is.
 ## Staged field-test plan (each stage passes before the next)
 
 1. `colcon test` green; `deploy/setup_companion.sh` run; reboot; `preflight_check` 0 FAIL.
-2. Bench, props off, real PX4 over TELEM2, field laptop's QGC set up per [SETUP.md](SETUP.md)
+2. Bench, props off, real PX4 on its USB or TELEM2 link, field laptop's QGC set up per [SETUP.md](SETUP.md)
    §5: `preflight_check --live` 0 FAIL with `GCS PASS`; draw a box on a person in QGC →
    `LOCKED` banner on that person (also with the QGC window un-maximized, G3); person steps to
    the drone's right → `ros2 topic echo /vision/person_tracking` shows `x_m` > 0 and the box

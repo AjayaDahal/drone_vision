@@ -24,11 +24,11 @@ shell settings, pinned model) and lists every step that still needs root.
 ## 1. Link architecture
 
 ```
- Flight controller TELEM2 ──UART 921600── Raspberry Pi: mavlink-router ──┬─ udp 14540 → drone_control
-                                                                         ├─ udp 14560 → mavlink_listener
-                                                                         └─ udp 14550 ← QGC connects (Wi-Fi)
- QGC ── heartbeat (2nd target host of its UDP link) ──────────────────── udp 14560 → mavlink_listener
- QGC fork ── ROI packet DEBUG_FLOAT_ARRAY "TARGET" to roiUdpTargetIP ─── udp 14560 → mavlink_listener
+ Flight controller ─USB (or TELEM2 UART 921600)─ Raspberry Pi: mavlink-router ─┬─ udp 14540 → drone_control
+                                                                                ├─ udp 14560 → mavlink_listener
+                                                                                └─ udp 14550 ← QGC connects (Wi-Fi)
+ QGC ── heartbeat (2nd target host of its UDP link) ─────────────────────────── udp 14560 → mavlink_listener
+ QGC fork ── ROI packet DEBUG_FLOAT_ARRAY "TARGET" to roiUdpTargetIP ────────── udp 14560 → mavlink_listener
  camera_node ── H.264/RTP udp 5600 ──→ the IP QGC's packets come from (learned automatically)
 ```
 
