@@ -134,7 +134,7 @@ class DroneControlNode(Node):
     def _declare_parameters(self) -> None:
         any_type = ParameterDescriptor(dynamic_typing=True)
         defaults = {
-            'mavlink_url': 'udpin:0.0.0.0:14540',
+            'mavlink_url': 'udpin:127.0.0.1:14540',
             'mavlink_baud': 921600,
             'mavlink_source_system': 1,
             'mavlink_source_component': mavlink.MAV_COMP_ID_ONBOARD_COMPUTER,

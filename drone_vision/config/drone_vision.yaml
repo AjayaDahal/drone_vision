@@ -38,7 +38,9 @@ mavlink_listener:
 drone_control:
   ros__parameters:
     # --- link (see config/mavlink-router.conf) ---
-    mavlink_url: "udpin:0.0.0.0:14540"  # mavlink-router local endpoint (direct serial: "/dev/serial0")
+    # Loopback only: a udpin socket sends to every address it has ever heard from, so binding
+    # 0.0.0.0 would let any device on the Wi-Fi join (and spoof) the PX4 link.
+    mavlink_url: "udpin:127.0.0.1:14540"  # mavlink-router local endpoint (direct serial: "/dev/serial0")
     mavlink_baud: 921600                # only used for serial URLs
     mavlink_source_system: 1
     mavlink_source_component: 191       # MAV_COMP_ID_ONBOARD_COMPUTER
