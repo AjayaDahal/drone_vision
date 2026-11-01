@@ -30,6 +30,7 @@ setup(
             'sim_person_node = drone_vision.sim_person_node:main',
             'fake_px4 = drone_vision.fake_px4:main',
             'preflight_check = drone_vision.preflight:main',
+            'flight_recorder = drone_vision.flight_recorder:main',
         ],
     },
 )

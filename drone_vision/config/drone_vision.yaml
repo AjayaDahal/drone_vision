@@ -101,3 +101,11 @@ drone_control:
     # --- camera geometry ---
     camera_hfov_deg: 69.0
     camera_pitch_deg: 0.0               # positive = tilted down; measure your mount!
+
+flight_recorder:
+  ros__parameters:
+    log_dir: "~/drone_vision_logs"      # rosbag per flight: flight_<date>-<time>
+    stop_delay_s: 10.0                  # keep recording this long after a confirmed disarm
+    link_lost_stop_s: 300.0             # ...or after the autopilot link/status went silent
+    max_total_mb: 2000.0                # oldest flight_* recordings deleted beyond this
+    max_bag_size_mb: 100.0              # split size inside one recording
