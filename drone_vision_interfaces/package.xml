@@ -5,7 +5,7 @@
   <version>0.2.0</version>
   <description>Message definitions for the drone_vision OAK-D person-following system.</description>
   <maintainer email="ajayadahal1000@gmail.com">Ajaya Dahal</maintainer>
-  <license>TODO: choose a license</license>
+  <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
   <buildtool_depend>rosidl_default_generators</buildtool_depend>

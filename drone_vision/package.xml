@@ -6,7 +6,7 @@
   <description>OAK-D person detection/tracking and PX4 (MAVLink) follow-me control with a
     companion-side safety layer. See README.md and docs/SAFETY.md.</description>
   <maintainer email="ajayadahal1000@gmail.com">Ajaya Dahal</maintainer>
-  <license>TODO: choose a license</license>
+  <license>Apache-2.0</license>
 
   <exec_depend>drone_vision_interfaces</exec_depend>
   <exec_depend>rclpy</exec_depend>

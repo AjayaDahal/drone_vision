@@ -91,3 +91,7 @@ Earlier experiments are kept for reference only:
 `px4-followme-ros2` repository (uXRCE-DDS/YOLOv8 prototype). The original safety write-up is
 preserved as [docs/SAFETY_FEATURES_original.md](docs/SAFETY_FEATURES_original.md); it did not
 match the code and is superseded by [docs/SAFETY.md](docs/SAFETY.md).
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE).

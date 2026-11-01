@@ -20,7 +20,7 @@ setup(
     maintainer='Ajaya Dahal',
     maintainer_email='ajayadahal1000@gmail.com',
     description='OAK-D person following for PX4 over MAVLink',
-    license='TODO: choose a license',
+    license='Apache-2.0',
     tests_require=['pytest'],
     entry_points={
         'console_scripts': [
