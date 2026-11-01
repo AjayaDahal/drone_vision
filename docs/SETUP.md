@@ -9,6 +9,18 @@ sudo deploy/setup_companion.sh           # apply (idempotent, keeps backups), th
 ros2 run drone_vision preflight_check    # must show 0 FAIL before every field session
 ```
 
+Without sudo, `deploy/setup_companion.sh` does only the per-user parts (stack starts at boot,
+shell settings, pinned model) and lists every step that still needs root.
+
+| Step | Needs root | What it does |
+|---|---|---|
+| 1 | yes | serial console and login prompt off the PX4 UART, PL011 UART on GPIO14/15 (`disable-bt`) |
+| 2 | yes | Wi-Fi power saving off |
+| 3 | yes | mavlink-router: builds it as your user if needed, installs it, config + restart drop-in |
+| 4 | no | the stack as a systemd **user** service with lingering (starts at boot) |
+| 5 | yes | OAK-D udev rule |
+| 6–7 | no | pinned detector model; `ROS_LOCALHOST_ONLY=1`, `ROS_DOMAIN_ID=42` in `~/.bashrc` |
+
 ## 1. Link architecture
 
 ```
@@ -21,31 +33,42 @@ ros2 run drone_vision preflight_check    # must show 0 FAIL before every field s
 ```
 
 * `drone_control` must talk to PX4 directly (through mavlink-router), **not** through QGC's
-  "MAVLink forwarding", which is one-way (vehicle → forward target).
+  "MAVLink forwarding", which is one-way (vehicle → forward target). It listens on
+  **127.0.0.1**:14540 only: a MAVLink UDP server sends to every address it ever heard from,
+  so a Wi-Fi-facing port would let any device join (and spoof) the PX4 link.
 * No laptop IP is configured on the Pi: QGC connects *to* the Pi, and the video follows the
   address QGC's packets to UDP 14560 come from (`gcs_host: auto`). Until QGC has been heard
   there, video goes to `gcs_host_fallback` — hence the second target host in §5.
+* Verified on the bench with the real mavlink-router v4 and this configuration (PX4 stand-in
+  on an emulated serial port): QGC on the Server endpoint gets PX4 and drone_control traffic
+  incl. `DV:` messages, and a TARGET sent over QGC's vehicle link reaches mavlink_listener.
 
 ### Serial wiring (why the setup script matters)
 * Pi GPIO14 (TX) → TELEM2 RX, GPIO15 (RX) → TELEM2 TX, GND → GND. Do not connect 5 V.
 * Out of the box this Pi's GPIO14/15 carry the **Linux console and a login prompt**, on the
-  **mini-UART** (baud rate tied to the core clock), while Bluetooth uses the good PL011 UART.
+  **mini-UART** (small FIFOs, no parity or framing-error detection: it loses bytes at
+  MAVLink's 921600 baud), while Bluetooth uses the good PL011 UART.
   PX4 would receive boot messages instead of MAVLink. `setup_companion.sh` removes
   `console=serial0` from `cmdline.txt`, adds `dtoverlay=disable-bt` to `config.txt` and
   disables `serial-getty@ttyS0` / `hciuart`. After reboot `/dev/serial0 → ttyAMA0`.
 * PX4: `MAV_1_CONFIG` = TELEM 2, `MAV_1_MODE` = Onboard, `SER_TEL2_BAUD` = 921600.
 
 ### mavlink-router
-Not packaged for Ubuntu 22.04: build it from https://github.com/mavlink-router/mavlink-router
-(meson + ninja), then re-run `setup_companion.sh`, which installs
-`config/mavlink-router.conf` as `/etc/mavlink-router/main.conf` and enables the service.
+Not packaged for Ubuntu 22.04. `deploy/build_mavlink_router.sh` builds v4 as a normal user
+into `~/mavlink-router` (meson and ninja from pip, ~5 min on a Pi 4); `sudo
+setup_companion.sh` runs it if needed, installs the binary and its systemd unit, installs
+`config/mavlink-router.conf` as `/etc/mavlink-router/main.conf`, and adds a drop-in that
+restarts the router forever (it exits when its serial port errors; the stock unit gives up
+after a few quick failures).
 
 ### Field network
 Use a small travel router (or a phone hotspot) that both the Pi and the laptop join, or run a
 hotspot on the Pi. **Give the Pi a fixed address** (DHCP reservation on the router): the
 custom QGC needs it as a literal IP (§5). Wi-Fi power saving is turned off by the setup
 script (a NetworkManager setting, or on Ubuntu Server images like this one `iw` plus a
-networkd-dispatcher hook) — otherwise expect multi-second stalls.
+networkd-dispatcher hook) — otherwise expect multi-second stalls. Use a **WPA2-protected**
+network: MAVLink and the UDP selection port have no authentication, so anyone on an open
+network could send target selections or pull the video to their own machine.
 
 ## 2. PX4 safety parameters (drone_control verifies these and refuses to follow otherwise)
 
@@ -72,9 +95,20 @@ colcon build --packages-select drone_vision_interfaces drone_vision
 source install/setup.bash
 ```
 
-* The stack runs as the systemd service `drone-vision` (installed by the setup script) with
-  `ROS_LOCALHOST_ONLY=1` and `ROS_DOMAIN_ID=42`; your shell gets the same via `.bashrc`.
-  `journalctl -u drone-vision -f` shows the logs; flight logs (rosbags) go to `~/drone_vision_logs`.
+* The stack runs as the systemd **user** service `drone-vision` (installed by the setup
+  script; lingering makes it start at boot without a login) with `ROS_LOCALHOST_ONLY=1` and
+  `ROS_DOMAIN_ID=42`; your shell gets the same via `.bashrc`. No sudo needed:
+
+  ```bash
+  systemctl --user status drone-vision       # running? (restarted automatically if it crashes)
+  journalctl --user -u drone-vision -f       # live logs
+  systemctl --user restart drone-vision      # after colcon build
+  systemctl --user stop drone-vision         # before running nodes by hand (OAK-D opens once)
+  systemctl --user disable --now drone-vision  # do not start at boot any more
+  ```
+* Logs, all under `~/drone_vision_logs`: `flight_<date>-<time>/` rosbags, recorded only
+  while the vehicle is armed (the oldest are deleted beyond 2 GB), and `ros/` node log files
+  (deleted after 14 days). Nothing in `~/.ros/log` is touched.
 * Use the **system** Python. Do not activate `~/drone_ws/.venv` (NumPy 2, no OpenCV/PyGObject).
 * Do not mix `--symlink-install` and normal builds; if you switch, delete `build/` and `install/`.
 * `src/depthai-ros` is not used (it carries `COLCON_IGNORE`); `ros-humble-depthai-ros` is on apt.

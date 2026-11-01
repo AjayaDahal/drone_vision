@@ -14,13 +14,14 @@ documented here and in [SETUP.md](SETUP.md) / [SAFETY.md](SAFETY.md).
 
 | # | Failure story | L/S | Evidence on this Pi | Fix | Status |
 |---|---|---|---|---|---|
-| F1 | PX4 link never came up: the Pi's **Linux console and a login prompt are on the UART** wired to TELEM2, and GPIO14/15 are the **mini-UART** whose baud rate drifts with the core clock; Bluetooth owns the good UART | H/H | `/proc/cmdline` has `console=ttyS0,115200`, `serial-getty@ttyS0` active, `/dev/serial0 → ttyS0`, `hciuart` active | setup script removes the console, adds `dtoverlay=disable-bt`, disables getty/hciuart; `preflight_check` FAILs until done | 🛠 ✅ |
-| F2 | Stack had to be started over SSH; after a battery swap / reboot nothing ran | H/H | started manually so far | `drone-vision.service` (systemd) + mavlink-router service, `Restart=on-failure`, node respawn | 🛠 ✅ |
+| F1 | PX4 link never came up: the Pi's **Linux console and a login prompt are on the UART** wired to TELEM2, and GPIO14/15 are the **mini-UART** (small FIFOs, no parity/framing-error detection, no flow control: per the Raspberry Pi docs it loses characters at high baud rates such as MAVLink's 921600); Bluetooth owns the PL011 | H/H | `/proc/cmdline` has `console=ttyS0,115200`, `serial-getty@ttyS0` active, `/dev/serial0 → ttyS0`, `hciuart` active | setup script removes the console, adds `dtoverlay=disable-bt`, disables getty/hciuart; `preflight_check` FAILs until done | 🛠 ✅ |
+| F2 | Stack had to be started over SSH; after a battery swap / reboot nothing ran | H/H | started manually so far | `drone-vision` systemd **user** service (lingering: starts at boot, installed without root) + mavlink-router system service; verified: SIGKILL of the stack → systemd restarts it within 5 s and the OAK-D reopens; nodes also respawn individually | ✅ |
 | F3 | Camera hung at start-up without internet (model zoo) | M/H | **not a failure:** with all HTTP blocked DepthAI logged `Internet is available: false` and used the cache | absolute cache path (previous fix) | ✅ verified |
 | F4 | Laptop got a different IP on the field network → **no video, no QGC link** (both were hard-coded to 192.168.1.207) | H/H | config hard-coded the IP | QGC link: mavlink-router endpoint in **Server** mode (QGC connects to the Pi). Video: `mavlink_listener` learns the laptop's IP from QGC packets on UDP 14560 and `camera_node` retargets the stream live (`gcs_host: auto`). QGC must send there before the first selection: second target host `<pi>:14560` on its UDP link (G2); `preflight_check --live` warns otherwise | ✅ tested with real UDP + 📋 QGC setting |
 | F5 | Wi-Fi power saving → multi-second video/telemetry stalls; home Wi-Fi absent in the field | M/M | Pi on home Wi-Fi only; netplan/networkd, no NetworkManager, no `iw` → power save never turned off | setup script installs `iw` + a networkd-dispatcher hook (or NetworkManager config); use a travel router or Pi hotspot ([SETUP.md](SETUP.md)) | 🛠 📋 |
 | F6 | PX4 geofence / failsafes were never configured (doc step skipped), or the offboard-loss action was Terminate/Disarm, so a Pi brown-out dropped the drone onto the person | H/H | nothing enforced it | `drone_control` reads PX4 parameters over MAVLink and **refuses to follow** if `GF_ACTION` is None/Warning, a fence is 0, or `COM_OBL_RC_ACT` is Terminate/Disarm; warns on RTL altitude vs fence, Stabilized offboard-loss action, battery thresholds | ✅ |
 | F30 | Model changed between test day and field day (zoo auto-update) | M/M | during testing the zoo silently fetched a re-packaged archive under a new name (`…512x288…` → `…512x384…`; identical weights this time, nothing guarantees that next time) | pinned local archive (`model_path`), `model_auto_update: false` | ✅ |
+| F28 | mavlink-router died with the serial link and stayed dead | M/H | real mavlink-router v4 exits on a serial-port error ("Critical fd … got error, exiting"); its stock unit stops retrying after 5 quick failures | drop-in `Restart=always`, `RestartSec=2`, no start limit | 🛠 |
 
 ## B. "The camera made it worse"
 
@@ -43,6 +44,7 @@ documented here and in [SETUP.md](SETUP.md) / [SAFETY.md](SAFETY.md).
 | F14 | Pilot engaged Offboard far from home / above the band while follow was off → drone flew itself back | M/M | when follow is disabled the hold point is exactly where the vehicle is (no clamping) | ✅ |
 | F18 | Ground rose (slope) under a constant "height above home" → too low | M/H | with a downward rangefinder, clearance below 0.5 m forces a climb (overrides the ceiling); without one QGC is told "no rangefinder: flat ground only"; `require_rangefinder` option | ✅ 📋 |
 | F19 | drone_control restarted while still in Offboard → resumed following without consent | M/H | follow is only enabled on an **observed** switch into Offboard; initial state never counts | ✅ |
+| F26 | A phone/laptop on the Wi-Fi sent one packet to the drone_control port → it joined the PX4 link, received every command and could inject fake autopilot telemetry | L/H | drone_control listened on 0.0.0.0:14540, and a pymavlink UDP server sends to every address it ever heard from; it now listens on 127.0.0.1 only (mavlink-router is local) | ✅ |
 
 ## D. "The system kept getting in the way"
 
@@ -53,12 +55,14 @@ documented here and in [SETUP.md](SETUP.md) / [SAFETY.md](SAFETY.md).
 | F21 | Operator could not tell what the system was doing or why it refused | H/M | status strip on the video (state, mode, range, PX4 config, Pi health, USB), STATUSTEXT for every rejection/failsafe | ✅ |
 | F11 | Another ROS 2 laptop on the same Wi-Fi (domain 0) published `/vision/person_tracking` or called the enable service | M/H | `ROS_LOCALHOST_ONLY=1`, domain 42 in the service and `.bashrc`; preflight warns | 🛠 ✅ |
 | F9 | Pi under-voltage/throttling from the drone's 5 V supply → glitches | M/M | in-flight monitor (vcgencmd) → QGC warnings; preflight FAILs on under-voltage | ✅ 📋 |
+| F27 | VS Code Remote stayed connected to the Pi in the field → tracking and control starved | M/H | measured on this Pi: VS Code server + Pylance → load 18 on 4 cores, 512 MB RAM available, swap in use; preflight WARNs while VS Code is attached and FAILs below 300 MB RAM; procedure: disconnect before flying | ✅ 📋 |
 
 ## E. "Afterwards nobody could tell what happened"
 
 | # | Failure story | Fix | Status |
 |---|---|---|---|
-| F23 | No flight data | `ros2 bag record` of status, tracking, selections and all node logs on every launch (`~/drone_vision_logs`, split at 100 MB) | ✅ |
+| F23 | No flight data | `flight_recorder`: rosbag of status, tracking, selections and all node log messages from arming until 10 s after disarm, kept through a link loss (`~/drone_vision_logs/flight_*`); verified it closes cleanly on shutdown and even when the recorder is SIGKILLed | ✅ |
+| F25 | The SD card filled up on the bench and the stack failed on the next field day | the always-on recording measured 9 KB/s ≈ 780 MB/day (10 GB free ≈ 2 weeks); now recording only while armed, oldest flights deleted beyond 2 GB, node log files deleted after 14 days; preflight checks free space | ✅ |
 | F24 | First real test was in the field | `preflight_check`, closed-loop tests, bench run with `fake_px4`; staged test plan below | ✅ 📋 |
 
 ## F. Operational risks (no code fix possible)
@@ -75,6 +79,9 @@ documented here and in [SETUP.md](SETUP.md) / [SAFETY.md](SAFETY.md).
   (`COM_RCL_EXCEPT` must *not* exempt Offboard).
 * **Regulations** — flying a few metres from people needs the appropriate permissions
   (e.g. FAA Part 107 operations-over-people rules); fly only over consenting participants.
+* **Open Wi-Fi** (F29) — MAVLink and the TARGET/heartbeat port (UDP 14560) are
+  unauthenticated: on an open network anyone could select a target or pull the video to
+  their own laptop. Use a WPA2-protected field network.
 * **Battery** — the Pi and OAK-D are powered from the flight pack; measure hover time with the
   payload installed and set the battery thresholds from that.
 
@@ -87,7 +94,7 @@ variant, and the mitigations below work with the fork as it is.
 
 | # | Failure story | L/S | Evidence in the fork | Mitigation now | Fix in the QGC fork |
 |---|---|---|---|---|---|
-| G1 | Operator draws boxes, nothing happens | H/H | `sendROIToVehicle` begins with `FORCE UDP MODE FOR TESTING`: the box is only sent as a UDP packet to `roiUdpTargetIP`:14560, which defaults to `127.0.0.1` and is parsed by `QHostAddress` (literal IPs only). A field laptop with default settings, or a Pi with a new IP, sends selections nowhere | fixed Pi IP + set `roiUdpTargetIP` ([SETUP.md](SETUP.md) §5); check the `LOCKED` banner on the bench | remove that 4-line block so the existing vehicle-link branch runs: with QGC connected through the Pi (as documented) the box then travels over the MAVLink link, and mavlink-router already relays it to `mavlink_listener` — no Pi IP in QGC's settings |
+| G1 | Operator draws boxes, nothing happens | H/H | `sendROIToVehicle` begins with `FORCE UDP MODE FOR TESTING`: the box is only sent as a UDP packet to `roiUdpTargetIP`:14560, which defaults to `127.0.0.1` and is parsed by `QHostAddress` (literal IPs only). A field laptop with default settings, or a Pi with a new IP, sends selections nowhere | fixed Pi IP + set `roiUdpTargetIP` ([SETUP.md](SETUP.md) §5); check the `LOCKED` banner on the bench | remove that 4-line block so the existing vehicle-link branch runs: with QGC connected through the Pi (as documented) the box then travels over the MAVLink link, and mavlink-router relays it to `mavlink_listener` (verified on the bench with mavlink-router v4 and this config) — no Pi IP in QGC's settings |
 | G2 | No video until a person has been selected, and no selection without video | H/H | nothing but the box is sent to 14560, so the Pi learns the laptop's IP only from the first selection | second target host `<pi>:14560` on QGC's UDP link (QGC heartbeats there at 1 Hz); `preflight_check --live` warns if QGC was not heard | none needed with that setting |
 | G3 | Box lands beside the person → wrong person locked in a group | M/H | `RoiSelector` fills `videoControl` and normalizes by its size, but QGC draws the 16:9 picture inside it with fit/crop/letterbox depending on window shape and the video-fit setting | verify the locked box on the video before Offboard; `/vision/select_center_target` | normalize by the painted video rectangle (the aspect/fit logic of `FlightDisplayViewVideo.qml`) instead of the widget |
 | G4 | Selection lost on Wi-Fi | M/L | one unacknowledged datagram per selection | the `SEARCHING`/`LOCKED` banner is the acknowledgement: redraw if none appears | send 2–3 copies (duplicates are dropped) |

@@ -114,8 +114,10 @@ reports the new mode. Every failsafe is also sent to QGC as a `STATUSTEXT` (pref
 ## 6. Operator procedure
 
 1. Pre-flight: PX4 parameters from [SETUP.md](SETUP.md) set; RC has a kill switch and a mode
-   switch with **Position** and **Offboard**. The stack starts at boot (`drone-vision`
-   service); `ros2 run drone_vision preflight_check --live` must report 0 FAIL and `GCS PASS`.
+   switch with **Position** and **Offboard**. The stack starts at boot (`drone-vision` user
+   service); `ros2 run drone_vision preflight_check --live` must report 0 FAIL and
+   `GCS PASS`. Disconnect VS Code Remote from the Pi before flying (it takes GBs of RAM and
+   much of the CPU; preflight warns).
 2. Arm and take off in **Position** mode; climb to ~1.5 m (5 ft).
 3. Select the person on the QGC video (or point the drone at them and call
    `/vision/select_center_target`); the overlay shows `LOCKED` and the distance — check the box
@@ -125,4 +127,5 @@ reports the new mode. Every failsafe is also sent to QGC as a `STATUSTEXT` (pref
    `enable_on_offboard: false`, call `/vision/enable_tracking` first.)
 5. **To stop at any time: flip back to Position mode.** The node disables itself immediately.
 6. Watch the status strip at the bottom of the video and QGC messages (`DV: ...`).
-7. After landing: the flight log (rosbag incl. all node logs) is in `~/drone_vision_logs`.
+7. After landing: the flight log (rosbag of status, tracking, selections and all node log
+   messages, from arming until 10 s after disarm) is in `~/drone_vision_logs/flight_<date>-<time>`.
