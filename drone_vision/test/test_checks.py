@@ -17,9 +17,10 @@
 import struct
 
 from drone_vision.checks import (
-    check_boot_service, check_disk, check_gcs, check_oak, check_power, check_resources,
-    check_ros_env, check_uart, check_wifi_power_save, decode_param_value, evaluate_px4_params,
-    FAIL, parse_throttled, PASS, pi_health_warnings, WARN)
+    check_boot_service, check_disk, check_fc_port, check_gcs, check_oak, check_oak_reconnects,
+    check_power, check_resources, check_ros_env, check_uart, check_wifi_power_save,
+    decode_param_value, evaluate_px4_params, FAIL, parse_throttled, PASS, pi_health_warnings,
+    WARN)
 import pytest
 
 SAFE = {'GF_ACTION': 2, 'GF_MAX_HOR_DIST': 35.0, 'GF_MAX_VER_DIST': 3.5,
@@ -49,7 +50,11 @@ def test_safe_configuration_passes():
     ({'GF_MAX_HOR_DIST': 0.0}, 'horizontal geofence disabled'),
     ({'GF_MAX_VER_DIST': 0.0}, 'vertical geofence disabled'),
     ({'COM_OBL_RC_ACT': 6}, 'COM_OBL_RC_ACT=Terminate'),
-    ({'COM_OBL_RC_ACT': 7}, 'COM_OBL_RC_ACT=Disarm'),
+    ({'COM_OBL_RC_ACT': 7}, 'COM_OBL_RC_ACT=Lockdown/Disarm'),
+    ({'COM_OBL_RC_ACT': -1}, 'COM_OBL_RC_ACT=Disabled'),  # PX4 1.13
+    ({'COM_OBL_ACT': 3}, 'COM_OBL_ACT=Terminate'),  # PX4 1.13, no RC
+    ({'COM_OBL_ACT': 4}, 'COM_OBL_ACT=Lockdown'),
+    ({'COM_OBL_ACT': -1}, 'COM_OBL_ACT=Disabled'),
 ])
 def test_unsafe_configurations_block(overrides, text):
     problems, _ = evaluate(**overrides)
@@ -61,11 +66,35 @@ def test_unsafe_configurations_block(overrides, text):
     ({'BAT_CRIT_THR': 0.25}, 'BAT_CRIT_THR'),
     ({'COM_OF_LOSS_T': 5.0}, 'COM_OF_LOSS_T'),
     ({'GF_ACTION': 4}, 'Terminate'),
-    ({'COM_OBL_RC_ACT': 2}, 'Stabilized'),
+    ({'COM_OBL_RC_ACT': 2}, 'Manual/Stabilized'),
+    ({'COM_LOW_BAT_ACT': 0}, 'COM_LOW_BAT_ACT=Warning'),
 ])
 def test_risky_configurations_warn(overrides, text):
     problems, warnings = evaluate(**overrides)
     assert not problems and any(text in w for w in warnings)
+
+
+def test_optional_params_are_never_required():
+    assert evaluate(COM_LOW_BAT_ACT=3, COM_OBL_ACT=1) == ([], [])
+    assert 'COM_LOW_BAT_ACT' not in str(evaluate())  # absent (other PX4 version): no finding
+
+
+# The real FMUK66 / PX4 1.13.0 on this drone, read over MAVLink on 2026-10-31.
+FMUK66_AS_FOUND = {'GF_ACTION': 2, 'GF_MAX_HOR_DIST': 0.0, 'GF_MAX_VER_DIST': 0.0,
+                   'RTL_RETURN_ALT': 30.0, 'COM_OF_LOSS_T': 1.0, 'COM_OBL_RC_ACT': 0,
+                   'BAT_CRIT_THR': 0.07, 'COM_LOW_BAT_ACT': 0}
+
+
+def test_fmuk66_as_found_blocks_follow_mode():
+    problems, warnings = evaluate_px4_params(FMUK66_AS_FOUND, 20.0, 30.0, 3.05)
+    assert len(problems) == 2 and all('geofence disabled' in p for p in problems)
+    assert any('COM_LOW_BAT_ACT' in w for w in warnings)
+
+
+def test_fmuk66_after_setup_passes():
+    fixed = dict(FMUK66_AS_FOUND, GF_MAX_HOR_DIST=35.0, GF_MAX_VER_DIST=3.5, RTL_RETURN_ALT=3.0,
+                 COM_LOW_BAT_ACT=3)
+    assert evaluate_px4_params(fixed, 20.0, 30.0, 3.05) == ([], [])
 
 
 def test_missing_params_block():
@@ -153,3 +182,19 @@ def test_boot_service():
     assert levels(check_boot_service('disabled', 'inactive', 'yes')) == [WARN]
     assert levels(check_boot_service('', '', '')) == [WARN]  # not installed
     assert FAIL in levels(check_boot_service('enabled', 'failed', 'yes'))
+
+
+def test_fc_port():
+    usb = '/dev/serial/by-id/usb-NXP_SEMICONDUCTORS_PX4_FMUK66_v3.x_0-if00'
+    assert check_fc_port(usb, True) == [(PASS, f'flight controller on USB: {usb}')]
+    assert check_fc_port('/dev/serial0', True)[0][1].startswith('flight controller on UART')
+    assert levels(check_fc_port(usb, False)) == [FAIL]
+    assert levels(check_fc_port(None, False)) == [WARN]
+
+
+def test_oak_reconnect_loop_is_reported_as_power_problem():
+    # Measured on this Pi: OAK-D without its external supply, FMUK66 also on USB power.
+    findings = check_oak_reconnects(5, 10.0)
+    assert levels(findings) == [FAIL] and 'external 5 V supply' in findings[0][1]
+    assert levels(check_oak_reconnects(1, 10.0)) == [WARN]
+    assert check_oak_reconnects(0, 10.0) == []

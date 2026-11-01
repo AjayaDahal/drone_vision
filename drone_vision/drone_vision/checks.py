@@ -25,9 +25,16 @@ from typing import Dict, List, Optional, Tuple
 
 PX4_SAFETY_PARAMS = ('GF_ACTION', 'GF_MAX_HOR_DIST', 'GF_MAX_VER_DIST', 'RTL_RETURN_ALT',
                      'COM_OF_LOSS_T', 'COM_OBL_RC_ACT', 'BAT_CRIT_THR')
+# Checked when the autopilot has them; never required, so a renamed or removed parameter in
+# another PX4 version cannot block follow mode forever. COM_OBL_ACT exists up to PX4 1.13.
+PX4_OPTIONAL_PARAMS = ('COM_LOW_BAT_ACT', 'COM_OBL_ACT')
 GF_ACTIONS = {0: 'None', 1: 'Warning', 2: 'Hold', 3: 'Return', 4: 'Terminate', 5: 'Land'}
-OFFBOARD_LOSS_ACTIONS = {0: 'Position', 1: 'Altitude', 2: 'Stabilized', 3: 'Return', 4: 'Land',
-                         5: 'Hold', 6: 'Terminate', 7: 'Disarm'}
+# PX4 1.13 / 1.14 labels where they differ; -1 (Disabled) exists up to 1.13.
+OFFBOARD_LOSS_ACTIONS = {-1: 'Disabled', 0: 'Position', 1: 'Altitude', 2: 'Manual/Stabilized',
+                         3: 'Return', 4: 'Land', 5: 'Hold', 6: 'Terminate', 7: 'Lockdown/Disarm'}
+OFFBOARD_LOSS_NO_RC_ACTIONS = {-1: 'Disabled', 0: 'Land', 1: 'Hold', 2: 'Return', 3: 'Terminate',
+                               4: 'Lockdown'}
+LOW_BATTERY_ACTIONS = {0: 'Warning', 2: 'Land', 3: 'Return, then Land'}
 MAV_PARAM_TYPE_REAL32 = 9
 MAV_PARAM_TYPE_REAL64 = 10
 
@@ -79,9 +86,21 @@ def evaluate_px4_params(params: Dict[str, float], battery_critical_percent: floa
     if loss_action in (6, 7):
         problems.append(f'PX4 COM_OBL_RC_ACT={loss_name}: a companion crash would drop the '
                         'vehicle (set Hold or Position)')
+    elif loss_action == -1:
+        problems.append('PX4 COM_OBL_RC_ACT=Disabled: after a companion crash the vehicle '
+                        'keeps flying its last setpoint (set Hold or Position)')
     elif loss_action == 2:
-        warnings.append('COM_OBL_RC_ACT=Stabilized: offboard loss leaves the pilot without '
+        warnings.append(f'COM_OBL_RC_ACT={loss_name}: offboard loss leaves the pilot without '
                         'position hold')
+    if 'COM_OBL_ACT' in params:  # PX4 <= 1.13: offboard loss while RC is also unavailable
+        no_rc_action = int(params['COM_OBL_ACT'])
+        if no_rc_action in (-1, 3, 4):
+            name = OFFBOARD_LOSS_NO_RC_ACTIONS.get(no_rc_action, str(no_rc_action))
+            problems.append(f'PX4 COM_OBL_ACT={name}: offboard loss without RC would not land '
+                            'the vehicle safely (set Land or Hold)')
+    if 'COM_LOW_BAT_ACT' in params and int(params['COM_LOW_BAT_ACT']) == 0:
+        warnings.append('COM_LOW_BAT_ACT=Warning: PX4 never lands on an empty battery '
+                        '(set 3: Return at critical, land at emergency)')
     if params['BAT_CRIT_THR'] * 100.0 >= battery_critical_percent:
         warnings.append('battery_critical_percent must stay above PX4 BAT_CRIT_THR')
     return problems, warnings
@@ -189,6 +208,17 @@ def check_oak(devices: List[Tuple[str, int]]) -> List[Finding]:
     return findings
 
 
+def check_oak_reconnects(reconnects: int, seconds: float) -> List[Finding]:
+    """USB re-enumerations of the OAK-D while camera_node runs; a loop means a power brown-out."""
+    if reconnects >= 2:
+        return [(FAIL, f'OAK-D re-connected {reconnects} times in {seconds:.0f} s: it browns out '
+                       'when its cameras start - connect its external 5 V supply (the Pi USB '
+                       'port cannot power it, especially with the flight controller on USB too)')]
+    if reconnects == 1:
+        return [(WARN, 'OAK-D re-connected once during the check (camera_node restarting?)')]
+    return []
+
+
 def check_ros_env(env: Dict[str, str]) -> List[Finding]:
     if env.get('ROS_LOCALHOST_ONLY') == '1':
         return [(PASS, 'ROS_LOCALHOST_ONLY=1 (no ROS traffic on the field Wi-Fi)')]
@@ -214,6 +244,17 @@ def check_gcs(gcs_host: Optional[str]) -> List[Finding]:
         return [(PASS, f'ground station heard at {gcs_host}: video is sent there')]
     return [(WARN, 'QGC not heard on UDP 14560: video goes to gcs_host_fallback - add '
                    '<pi-ip>:14560 as a target host of the QGC UDP link (docs/SETUP.md)')]
+
+
+def check_fc_port(device: Optional[str], exists: bool) -> List[Finding]:
+    """Report the flight-controller port configured in mavlink-router."""
+    if not device:
+        return [(WARN, 'mavlink-router has no flight-controller port configured')]
+    if not exists:
+        return [(FAIL, f'flight-controller port {device} missing: flight controller unplugged '
+                       'or not powered')]
+    kind = 'USB' if '/by-id/' in device or 'ttyACM' in device else 'UART'
+    return [(PASS, f'flight controller on {kind}: {device}')]
 
 
 def check_resources(load1: float, cpus: int, mem_available_mb: float,

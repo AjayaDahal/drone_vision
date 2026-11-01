@@ -38,7 +38,8 @@ import threading
 import time
 from typing import Optional
 
-from drone_vision.checks import evaluate_px4_params, pi_health_warnings, PX4_SAFETY_PARAMS
+from drone_vision.checks import (
+    evaluate_px4_params, pi_health_warnings, PX4_OPTIONAL_PARAMS, PX4_SAFETY_PARAMS)
 from drone_vision.control_law import (
     clamp_hold_point, FollowController, FollowParams, Target, Vehicle, VelocityCommand)
 from drone_vision.px4_link import mavlink, Px4Link
@@ -271,7 +272,7 @@ class DroneControlNode(Node):
         period = 2.0 if missing else 30.0
         if self.last_px4_request is None or now - self.last_px4_request >= period:
             self.last_px4_request = now
-            self.link.request_params(PX4_SAFETY_PARAMS)
+            self.link.request_params(PX4_SAFETY_PARAMS + PX4_OPTIONAL_PARAMS)
         problems, warnings = evaluate_px4_params(
             self.link.state.params, self.battery_critical_percent,
             self.params.geofence_radius_m, self.params.max_altitude_m)

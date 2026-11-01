@@ -27,14 +27,16 @@ import argparse
 import getpass
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
 
 from drone_vision.checks import (
-    check_boot_service, check_disk, check_gcs, check_oak, check_power, check_resources,
-    check_ros_env, check_uart, check_wifi_power_save, FAIL, PASS, WARN)
+    check_boot_service, check_disk, check_fc_port, check_gcs, check_oak, check_oak_reconnects,
+    check_power, check_resources, check_ros_env, check_uart, check_wifi_power_save, FAIL, PASS,
+    WARN)
 
 MODEL = '~/.local/share/drone_vision/models/YOLOv6_Nano-R2_COCO_512x288.rvc2.tar.xz'
 COLORS = {PASS: '\033[32m', WARN: '\033[33m', FAIL: '\033[31m'}
@@ -71,6 +73,17 @@ def _oak_devices():
             speed = (_read(os.path.join(base, 'speed')) or '0').strip()
             devices.append((product, int(float(speed))))
     return devices
+
+
+def _oak_devnums():
+    """USB device numbers of the OAK-D; the kernel assigns a new one on every (re)connect."""
+    root = '/sys/bus/usb/devices'
+    numbers = set()
+    for entry in os.listdir(root) if os.path.isdir(root) else []:
+        base = os.path.join(root, entry)
+        if (_read(os.path.join(base, 'idVendor')) or '').strip() == '03e7':
+            numbers.add((_read(os.path.join(base, 'devnum')) or '').strip())
+    return numbers
 
 
 def _mem_available_mb():
@@ -121,6 +134,11 @@ def system_findings():
     if shutil.which('mavlink-routerd'):
         findings.append(('LINK', (PASS, 'mavlink-router running') if _service_active(
             'mavlink-router.service') else (FAIL, 'mavlink-router installed but not running')))
+        conf = _read('/etc/mavlink-router/main.conf') or ''
+        match = re.search(r'^\s*Device\s*=\s*(\S+)', conf, re.MULTILINE)
+        device = match.group(1) if match else None
+        findings += [('LINK', f) for f in check_fc_port(
+            device, bool(device) and os.path.exists(device))]
     else:
         findings.append(('LINK', (WARN, 'mavlink-router not installed (see docs/SETUP.md)')))
     return findings
@@ -142,15 +160,20 @@ def live_findings(timeout_s=10.0):
     node.create_subscription(String, '/vision/gcs_host', lambda m: seen.update(gcs=m.data),
                              QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
     end = time.time() + timeout_s
+    oak_seen, reconnects = _oak_devnums(), 0
     while time.time() < end:
         rclpy.spin_once(node, timeout_sec=0.1)
+        now_seen = _oak_devnums()
+        if now_seen != oak_seen:
+            reconnects += len(now_seen - oak_seen)
+            oak_seen = now_seen
     node.destroy_node()
     rclpy.shutdown()
     s = seen['status']
     if s is None:
         return [('STACK', (FAIL, 'no /drone_control/status - is drone_control running?'))]
     rate = seen['tracking'] / timeout_s
-    findings = [
+    findings = [('CAMERA', f) for f in check_oak_reconnects(reconnects, timeout_s)] + [
         ('STACK', (PASS, f'drone_control state {s.state}, PX4 mode {s.flight_mode}')),
         ('PX4', (PASS, 'autopilot link OK') if s.link_ok else (FAIL, 'no PX4 heartbeat')),
         ('PX4', (PASS, 'PX4 safety parameters OK') if s.px4_config_ok

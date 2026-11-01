@@ -5,11 +5,21 @@
 #   deploy/setup_companion.sh             without sudo: only the per-user parts (stack starts at
 #                                         boot, shell settings, pinned model); lists the rest
 #   deploy/setup_companion.sh --dry-run   show what would change
+# Flight-controller link: a flight controller plugged into the Pi's USB is used if present,
+# otherwise the GPIO UART (TELEM2); force one with --fc-device /dev/serial0 (or a USB path).
 # Then reboot if told to, and run:  ros2 run drone_vision preflight_check
 set -euo pipefail
 
 DRY=0
-[[ "${1:-}" == "--dry-run" ]] && DRY=1
+FC_DEVICE=""
+while (( $# )); do
+  case "$1" in
+    --dry-run) DRY=1 ;;
+    --fc-device) FC_DEVICE="${2:?--fc-device needs a path}"; shift ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
 ROOT=0
 (( EUID == 0 )) && ROOT=1
 TARGET_USER="${SUDO_USER:-$(id -un)}"
@@ -115,9 +125,24 @@ else
 fi
 MR_CHANGED=0
 MR_CONF=/etc/mavlink-router/main.conf
-if ! cmp -s "$MR_CONF" "$REPO/drone_vision/config/mavlink-router.conf"; then
+if [[ -z "$FC_DEVICE" ]]; then
+  FC_DEVICE="$(find /dev/serial/by-id \( -iname 'usb-*px4*-if00' -o -iname 'usb-*ardupilot*-if00' \
+                 -o -iname 'usb-*pixhawk*-if00' -o -iname 'usb-*cubepilot*-if00' \) 2>/dev/null |
+               sort | head -1 || true)"
+  if [[ -n "$FC_DEVICE" ]]; then
+    echo "  flight controller found on USB: $FC_DEVICE"
+    echo "  (PX4 refuses to arm with USB connected unless CBRK_USB_CHK=197848; see docs/SETUP.md)"
+  else
+    FC_DEVICE=/dev/serial0
+    echo "  no flight controller on USB: using the GPIO UART $FC_DEVICE (TELEM2)"
+  fi
+fi
+MR_NEW="$(mktemp)"
+trap 'rm -f "$MR_NEW"' EXIT
+sed -e "s#^Device = .*#Device = $FC_DEVICE#" "$REPO/drone_vision/config/mavlink-router.conf" > "$MR_NEW"
+if ! cmp -s "$MR_CONF" "$MR_NEW"; then
   if [[ -f "$MR_CONF" ]]; then root_run cp "$MR_CONF" "$MR_CONF.drone_vision.bak"; fi
-  root_run install -D -m 644 "$REPO/drone_vision/config/mavlink-router.conf" "$MR_CONF"
+  root_run install -D -m 644 "$MR_NEW" "$MR_CONF"
   MR_CHANGED=1
 fi
 MR_DROPIN=/etc/systemd/system/mavlink-router.service.d/10-drone-vision.conf
