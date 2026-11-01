@@ -85,7 +85,8 @@ if systemctl is-active --quiet NetworkManager; then
 elif [[ -d /etc/networkd-dispatcher/routable.d ]]; then
   # Ubuntu Server (netplan + systemd-networkd + wpa_supplicant), e.g. this Pi image
   if ! command -v iw >/dev/null; then
-    root_run apt-get install -y iw || echo "  could not install 'iw' (offline?) - re-run later"
+    root_run env DEBIAN_FRONTEND=noninteractive apt-get install -y iw ||
+      echo "  could not install 'iw' (offline?) - re-run later"
   fi
   if cmp -s "$REPO/deploy/wifi-powersave-off" "$HOOK"; then
     echo "  OK: $HOOK"
