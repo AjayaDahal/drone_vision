@@ -31,9 +31,10 @@ convention is unit tested), `px4_link.py` (MAVLink: single reader, autopilot-onl
 PX4 mode encoding, parameters), `checks.py` (pure PX4-parameter, Pi-health and preflight
 checks), `target_selection.py` (ROI → track-ID lock), `frame_mapping.py` (4:3 detector ↔ 16:9
 video), `overlay.py`, plus the nodes. `deploy/` holds the Pi setup script
-(`setup_companion.sh`: serial port, Wi-Fi power save, mavlink-router build/install, boot
-service, OAK-D udev rule, model pinning; without sudo it does the per-user parts and lists the
-rest), `build_mavlink_router.sh`, the systemd user unit and the mavlink-router drop-in.
+(`setup_companion.sh`: serial port, Wi-Fi power save, mavlink-router build/install and
+flight-controller port (USB if plugged in, else the GPIO UART), boot service, OAK-D udev rule,
+model pinning; without sudo it does the per-user parts and lists the rest),
+`build_mavlink_router.sh`, the systemd user unit and the mavlink-router drop-in.
 
 ## Quick start
 

@@ -43,7 +43,21 @@ shell settings, pinned model) and lists every step that still needs root.
   on an emulated serial port): QGC on the Server endpoint gets PX4 and drone_control traffic
   incl. `DV:` messages, and a TARGET sent over QGC's vehicle link reaches mavlink_listener.
 
-### Serial wiring (why the setup script matters)
+### Flight-controller link: USB or TELEM2
+`setup_companion.sh` points mavlink-router at a flight controller plugged into the Pi's USB if
+there is one, otherwise at the GPIO UART; force either with `--fc-device /dev/serial0` (or a
+`/dev/serial/by-id/…` path). `preflight_check` shows which one is used and FAILs if it is gone.
+
+| | USB (this drone: NXP FMUK66, PX4 1.13.0) | TELEM2 → GPIO UART (PX4's recommendation) |
+|---|---|---|
+| Wiring | USB cable FC ↔ Pi; secure the connector (strain relief) | JST-GH ↔ GPIO14/15 + GND (below) |
+| PX4 | nothing to configure; PX4 refuses to arm with USB connected unless `CBRK_USB_CHK` = 197848 (already set on this FC) | `MAV_1_CONFIG` = TELEM 2, `MAV_1_MODE` = Onboard, `SER_TEL2_BAUD` = 921600 (this FC: `MAV_1_CONFIG` = 0) |
+| Power | without a flight battery the FC and its GPS run on the Pi's USB power, shared with the OAK-D (§4) | independent |
+
+Verified on the bench (2026-10-31) over USB: drone_control locked onto PX4, received home,
+reported `DISARMED` / `HOLD` and verified the PX4 safety parameters.
+
+### Serial wiring (TELEM2 only; why the setup script matters)
 * Pi GPIO14 (TX) → TELEM2 RX, GPIO15 (RX) → TELEM2 TX, GND → GND. Do not connect 5 V.
 * Out of the box this Pi's GPIO14/15 carry the **Linux console and a login prompt**, on the
   **mini-UART** (small FIFOs, no parity or framing-error detection: it loses bytes at
@@ -79,10 +93,23 @@ network could send target selections or pull the video to their own machine.
 | `GF_MAX_VER_DIST` | 3.5 m | **blocks** if 0 |
 | `RTL_RETURN_ALT` | ≤ `GF_MAX_VER_DIST` | warns if above (RTL would breach the fence) |
 | `COM_OF_LOSS_T` | 1.0 s | warns if > 2 s |
-| `COM_OBL_RC_ACT` | Hold mode or Position mode | **blocks** if Terminate/Disarm (a Pi crash would drop the vehicle); warns on Stabilized |
+| `COM_OBL_RC_ACT` | Hold mode or Position mode | **blocks** if Terminate/Lockdown/Disarm (a Pi crash would drop the vehicle) or, on PX4 1.13, Disabled (-1: the vehicle would keep flying its last setpoint); warns on Manual/Stabilized |
+| `COM_OBL_ACT` (PX4 ≤ 1.13, offboard loss without RC) | Land or Hold | **blocks** if Terminate/Lockdown/Disabled, when the autopilot has it |
 | `BAT_CRIT_THR` | below the node's `battery_critical_percent` (20 %) | warns otherwise |
+| `COM_LOW_BAT_ACT` | 3: Return at critical, land at emergency level | warns if 0 (Warning: PX4 never lands on an empty battery) |
 | `COM_RCL_EXCEPT` | must **not** exempt Offboard | not checked |
 | RC | kill switch + mode switch with Position and Offboard | — |
+
+**This drone's FMUK66 (PX4 1.13.0), 2026-10-31.** As found, follow mode was blocked: both
+fences 0 (PX4 geofence off), `RTL_RETURN_ALT` 30 m, `COM_LOW_BAT_ACT` 0. Set over MAVLink and
+verified after an FC reboot: `GF_MAX_HOR_DIST` 0 → 35, `GF_MAX_VER_DIST` 0 → 3.5,
+`RTL_RETURN_ALT` 30 → 3, `COM_LOW_BAT_ACT` 0 → 3. Already fine: `GF_ACTION` Hold,
+`COM_OBL_RC_ACT` Position, `COM_OF_LOSS_T` 1 s, `BAT_CRIT_THR` 7 %, `COM_RCL_EXCEPT` 0, kill
+switch (channel 8), Offboard switch (channel 7). All 903 parameters as found are saved in
+`~/drone_vision_logs/px4_params_backup_20261031-201917.params` (QGC → Vehicle Setup →
+Parameters → Tools → Load from file restores them); each change is logged in
+`~/drone_vision_logs/px4_param_changes.log`. These limits apply to every flight of this
+vehicle: restore the backup before flying missions above 3.5 m.
 
 ## 3. Software on the Pi
 
@@ -119,6 +146,10 @@ source install/setup.bash
 
 ## 4. Camera
 
+* **Power the OAK-D from its external 5 V supply** (a BEC on the drone). On the Pi's USB power
+  alone it browns out as soon as its cameras start and reconnects every ~2 s (measured on
+  this Pi with the FMUK66 also on USB power: 100 reconnects in 4 min, camera never published).
+  `preflight_check --live` detects that loop and says so.
 * Plug the OAK-D into a **blue USB3 port with a USB3 cable**. On USB2 the node falls back to a
   960x540@20 stream and shows a warning on the video (tracking still runs at ~20 Hz).
 * Measure the downward tilt and set `camera_pitch_deg`; set `camera_upside_down: true` if the

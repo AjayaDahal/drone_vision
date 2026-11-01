@@ -1,8 +1,10 @@
 # Safety model — drone_vision follow-me
 
 > **Status:** verified with unit tests, closed-loop tests against a MAVLink vehicle stand-in
-> (`fake_px4`), a real-time bench run of the full ROS stack, OAK-D hardware runs and a live
-> `preflight_check`. **It has not been flown.** Next steps, in order: props-off bench with the
+> (`fake_px4`), a real-time bench run of the full ROS stack, OAK-D hardware runs, a live
+> `preflight_check`, and a bench link to this drone's real flight controller (FMUK66, PX4
+> 1.13.0, over USB through mavlink-router: telemetry, home, mode and PX4 safety parameters
+> verified). **It has not been flown.** Next steps, in order: props-off bench with the
 > real PX4 → PX4 SITL → tethered flight → open-field flight with an RC safety pilot
 > ([PREMORTEM.md](PREMORTEM.md), staged test plan).
 
